@@ -447,9 +447,68 @@ class Term(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String(100))
+    term_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # 1/2/3 within the school year — used to build student payment-reference codes (MLS/{class_code}/{term_number}{serial:02d})
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Student(Base):
+    """A pupil's permanent identity — independent of class or term, which
+    change via Enrollment as the student is promoted each year."""
+    __tablename__ = "students"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    guardian_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    guardian_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    enrollments: Mapped[list["Enrollment"]] = relationship(
+        "Enrollment", back_populates="student", cascade="all, delete-orphan", order_by="Enrollment.id"
+    )
+
+
+class Enrollment(Base):
+    """A student's placement in one class for one term. This, not Student, is
+    what the payment-reference code encodes — the code changes every term as
+    students are promoted, so serial_number is scoped per (term_id, class_code),
+    not per student."""
+    __tablename__ = "enrollments"
+    __table_args__ = (
+        UniqueConstraint("term_id", "class_code", "serial_number", name="uq_enrollment_term_class_serial"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    student_id: Mapped[int] = mapped_column(Integer, ForeignKey("students.id", ondelete="CASCADE"))
+    term_id: Mapped[int] = mapped_column(Integer, ForeignKey("terms.id", ondelete="CASCADE"))
+    class_code: Mapped[str] = mapped_column(String(5))
+    serial_number: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    student: Mapped["Student"] = relationship("Student", back_populates="enrollments")
+    term: Mapped["Term"] = relationship("Term")
+    payments: Mapped[list["StudentPayment"]] = relationship(
+        "StudentPayment", back_populates="enrollment", cascade="all, delete-orphan"
+    )
+
+
+class StudentPayment(Base):
+    """Links an existing income Transaction to the Enrollment (and therefore
+    Student) it was identified as paying for. Attribution only — no
+    invoice/amount-due tracking, per Lucky's call to keep this a matcher,
+    not a billing system."""
+    __tablename__ = "student_payments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    enrollment_id: Mapped[int] = mapped_column(Integer, ForeignKey("enrollments.id", ondelete="CASCADE"))
+    transaction_id: Mapped[int] = mapped_column(Integer, ForeignKey("transactions.id", ondelete="CASCADE"), unique=True)  # a transaction can only ever belong to one student
+    match_method: Mapped[str] = mapped_column(String(20))  # exact_code | name_match | manual
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    enrollment: Mapped["Enrollment"] = relationship("Enrollment", back_populates="payments")
+    transaction: Mapped["Transaction"] = relationship("Transaction")
 
 
 class InventoryItem(Base):

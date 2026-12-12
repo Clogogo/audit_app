@@ -103,6 +103,9 @@ def initialize_database() -> None:
         "advance_payments": [
             "remaining_amount REAL DEFAULT 0.0",
         ],
+        "terms": [
+            "term_number INTEGER",
+        ],
         "teacher_bonuses": [
             "frequency VARCHAR(20) DEFAULT 'onetime'",
             "end_year INTEGER",
