@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import BankStatement, BankTransaction, Transaction, AuditLog, BankAccount
-from utils.bank_match import adopt_bank_account, confirmed_earlier, release_statement
+from utils.bank_match import adopt_bank_account, confirmed_earlier, held_by_statement, release_statement
 from utils.hand_recorded import flag_if_hand_recorded
 from schemas import (
     LLMStatementUploadResult,
@@ -390,7 +390,7 @@ async def import_statement_transactions(
     transactions_by_date: dict[date_type, list[Transaction]] = defaultdict(list)
     for candidate in existing_transactions:
         transactions_by_date[candidate.date].append(candidate)
-    used_transaction_ids: set[int] = set()
+    used_transaction_ids = held_by_statement(db, stmt_id)
 
     for item in request.items:
         # Get the bank transaction for context
@@ -415,7 +415,9 @@ async def import_statement_transactions(
             None,
         )
         if not existing_tx and bank_tx:
-            existing_tx = confirmed_earlier(db, bank_tx, stmt.bank_name, used_transaction_ids)
+            existing_tx = confirmed_earlier(
+                db, bank_tx, stmt.bank_name, used_transaction_ids, request.bank_account_id or stmt.bank_account_id,
+            )
 
         if existing_tx:
             # Link to existing transaction (reconciliation)

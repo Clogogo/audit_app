@@ -31,7 +31,7 @@ from parsers.statement_parser import (
     replace_blank_column_names,
 )
 from routers.duplicates import detect_duplicates_for_transaction, mark_as_duplicates
-from utils.bank_match import adopt_bank_account, confirmed_earlier, release_statement
+from utils.bank_match import adopt_bank_account, confirmed_earlier, held_by_statement, release_statement
 from utils.hand_recorded import flag_if_hand_recorded
 from schemas import (
     BankAccountReport,
@@ -679,7 +679,7 @@ def import_statement_transactions(
     # Track which existing transaction IDs have been consumed as matches so far.
     # This prevents multiple identical rows (same date + amount + description, e.g.
     # "SEPT SALARY" × 3) from all matching the same single existing transaction.
-    already_matched_ids: set[int] = set()
+    already_matched_ids = held_by_statement(db, stmt_id)
 
     for item in req.items:
         bank_tx = db.get(BankTransaction, item.bank_transaction_id)
@@ -695,7 +695,9 @@ def import_statement_transactions(
         # Duplicate check — pass the consumed-IDs set so each match is unique
         existing = _find_duplicate_transaction(
             db, item, stmt.bank_name, bank_tx.reference, already_matched_ids
-        ) or confirmed_earlier(db, bank_tx, stmt.bank_name, already_matched_ids)
+        ) or confirmed_earlier(
+            db, bank_tx, stmt.bank_name, already_matched_ids, req.bank_account_id or stmt.bank_account_id,
+        )
 
         if existing:
             already_matched_ids.add(existing.id)  # consume this match
@@ -777,8 +779,12 @@ def import_statement_transactions(
     if resolution_mode not in ["manual", "auto"]:
         resolution_mode = "manual"
 
+    new_ids = {t.id for t in new_transactions}
     for tx in new_transactions:
         matches = detect_duplicates_for_transaction(db, tx)
+        if resolution_mode == "auto":
+            # rows of this import are never each other's copies, and deleting on that basis loses money
+            matches = [m for m in matches if m[0].id not in new_ids]
 
         if matches:
             best_match, confidence = matches[0]
@@ -802,11 +808,15 @@ def import_statement_transactions(
                         ),
                     )
                 )
-                for line in db.query(BankTransaction).filter(BankTransaction.matched_transaction_id == tx.id):
+                account_id = tx.bank_account_id
+                lines = db.query(BankTransaction).filter(BankTransaction.matched_transaction_id == tx.id).all()
+                for line in lines:
                     line.matched_transaction_id = best_match.id
-                    adopt_bank_account(db, best_match, line, tx.bank_account_id)
                 db.flush()
                 db.delete(tx)
+                db.flush()  # only once the copy is gone can the kept record take its account
+                for line in lines:
+                    adopt_bank_account(db, best_match, line, account_id)
                 saved_count -= 1
 
                 duplicates_resolved += 1

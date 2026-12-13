@@ -99,14 +99,23 @@ def release_bank_account(db: Session, line: BankTransaction) -> None:
     AuditLogger.log_update(db, "transaction", tx.id, old, {"bank": tx.bank, "bank_account_id": None})
 
 
-def confirmed_earlier(db: Session, line: BankTransaction, bank_name: str, taken: set[int]) -> Optional[Transaction]:
+def held_by_statement(db: Session, statement_id: int) -> set[int]:
+    """Records this statement's lines already confirm: no other line of it can."""
+    return {r[0] for r in db.query(BankTransaction.matched_transaction_id).filter(
+        BankTransaction.statement_id == statement_id, BankTransaction.matched_transaction_id.isnot(None),
+    )}
+
+
+def confirmed_earlier(
+    db: Session, line: BankTransaction, bank_name: str, taken: set[int], account_id: Optional[int],
+) -> Optional[Transaction]:
     """The record an earlier statement's copy of this line already confirms.
     Its own description or date may differ, e.g. money typed in by hand."""
     words = (line.description or "").strip().lower()[:40]
     if not words:
         return None
     earlier = (
-        db.query(BankTransaction)
+        db.query(BankTransaction, BankStatement.bank_account_id)
         .join(BankStatement, BankStatement.id == BankTransaction.statement_id)
         .filter(
             BankTransaction.statement_id != line.statement_id,
@@ -118,10 +127,14 @@ def confirmed_earlier(db: Session, line: BankTransaction, bank_name: str, taken:
         )
         .order_by(BankTransaction.id)
     )
-    for other in earlier:
+    for other, other_account in earlier:
         if other.matched_transaction_id in taken or (other.description or "").strip().lower()[:40] != words:
             continue
         if line.reference and other.reference and line.reference != other.reference:
             continue  # the reference is what tells identical rows apart
-        return db.get(Transaction, other.matched_transaction_id)
+        record = db.get(Transaction, other.matched_transaction_id)
+        # the same words in another account of the bank are other money
+        if account_id and {other_account, record.bank_account_id} - {None, account_id}:
+            continue
+        return record
     return None
