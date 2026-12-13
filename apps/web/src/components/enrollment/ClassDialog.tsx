@@ -162,7 +162,7 @@ export function ClassDialog({ klass, term, charges, types, teachers, onClose, on
               <ul className="max-h-48 divide-y divide-border overflow-y-auto rounded-lg border">
                 {kept.map((c) => (
                   <li key={c.id} className={rowClass}>
-                    {row(c.name, c.amount, c.collected > 0 ? undefined : () => setRemoved([...removed, c.id]))}
+                    {row(c.name, c.amount, !c.removable ? undefined : () => setRemoved([...removed, c.id]))}
                   </li>
                 ))}
                 {added.map((c, i) => (

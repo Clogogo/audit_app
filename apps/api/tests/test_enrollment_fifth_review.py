@@ -163,16 +163,17 @@ def test_student_class_enrolment_and_name_changes_are_audited(client, db_session
             ("payment_type", "create"), ("payment_type", "update")} <= logged
 
 
-# 7. a fee paid by auto-matched money can't be deleted
+# 7. only money recorded against a fee blocks deleting it
 
-def test_a_fee_paid_by_auto_matched_money_cannot_be_deleted(client, db_session):
+def test_a_fee_paid_only_by_auto_matched_money_can_be_deleted(client, db_session):
     term = _make_term(db_session)
     _, enrollment = _enrol(client, term)
     fee = _fee(client, term, "School Fee")
     _bank_credit(db_session, description=f"TRF {enrollment['payment_reference']}")
     _auto_match(client)
 
-    assert client.delete(f"/charges/{fee['id']}").status_code == 400
+    assert client.delete(f"/charges/{fee['id']}").status_code == 204
+    assert _roster(client, term)["Jane Doe"]["amount_paid"] == 2000  # the money stays with the student
 
 
 # 8. say where to go when the bank copy is waiting on Duplicates

@@ -5,13 +5,13 @@ import { ClassDialog } from './ClassDialog';
 
 vi.mock('../../api/client', () => ({ createClass: vi.fn(), updateClass: vi.fn(async () => ({})) }));
 
-const charge = { term_id: 2, student_id: null, target_name: '', student_count: 1, collected: 0, payment_type: 'school_fee' };
+const charge = { term_id: 2, student_id: null, target_name: '', student_count: 1, collected: 0, removable: true, payment_type: 'school_fee' };
 const props = {
   klass: { id: 5, code: 'P5', name: 'Primary 5', is_active: true, teacher_id: null, teacher_name: null, created_at: '' },
   term: { id: 2, name: 'Second Term' },
   charges: [
     { ...charge, id: 1, name: 'Books', amount: 500, class_code: 'P5' },
-    { ...charge, id: 2, name: 'Uniform', amount: 700, class_code: 'P5', collected: 700 },
+    { ...charge, id: 2, name: 'Uniform', amount: 700, class_code: 'P5', collected: 700, removable: false },
     { ...charge, id: 3, name: 'Party Money', amount: 10000, class_code: 'PS' },
   ],
   types: [{ id: 1, key: 'school_fee', label: 'School Fee', is_active: true, created_at: '' }],

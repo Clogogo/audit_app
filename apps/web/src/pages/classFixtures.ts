@@ -2,7 +2,7 @@ import { vi } from 'vitest';
 
 // shared by the class list and class page tests: Ada is in Primary 1, Bola has no class
 const term = { id: 1, name: 'First Term', start_date: '2026-09-01', end_date: '2026-12-31', term_number: 1, academic_year: 2026 };
-const charge = { term_id: 1, payment_type: 'school_fee', class_code: null, student_id: null, target_name: '' };
+const charge = { term_id: 1, payment_type: 'school_fee', class_code: null, student_id: null, target_name: '', removable: true };
 const owed = (id: number, amount: number, paid = 0) => ({ id, name: `Fee ${id}`, payment_type: 'school_fee', amount, paid });
 const student = (id: number, name: string) => ({ id, name, guardian_name: null, guardian_phone: null, is_active: true, created_at: '', current_payment_reference: null });
 

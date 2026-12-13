@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { listCharges, listClasses, listEnrollmentsForTerm, listPaymentTypes, listStudents, listTeachers } from '../../api/client';
 import type { Charge, Class, EnrollmentForTerm, PaymentTypeOut, Student, Teacher } from '../../api/types';
 import { apiError } from './shared';
@@ -14,22 +14,32 @@ export function useClassData(termId: number | '', ready: boolean) {
   const [loadedFor, setLoadedFor] = useState<number | ''>();
   const [error, setError] = useState<string | null>(null);
 
+  // the term now chosen, and the one the lists on screen belong to
+  const wanted = useRef(termId);
+  const shown = useRef(termId);
+
   const load = useCallback(async () => {
     if (!ready) return;  // loading without the term would show everyone as not enrolled
+    // read when called: a reload kept from an earlier term must load the chosen one
+    const id = wanted.current;
     try {
       const [cl, st, ty, te, ch, ro] = await Promise.all([
         listClasses(), listStudents(), listPaymentTypes(), listTeachers(),
-        termId ? listCharges(termId) : [], termId ? listEnrollmentsForTerm(termId) : [],
+        id ? listCharges(id) : [], id ? listEnrollmentsForTerm(id) : [],
       ]);
+      if (id !== wanted.current) return;
+      shown.current = id;
       setClasses(cl); setStudents(st); setTypes(ty); setTeachers(te); setCharges(ch); setRoster(ro); setError(null);
     } catch (err) {
+      if (id !== wanted.current) return;
       setError(apiError(err, 'Failed to load classes.'));
-    } finally {
-      setLoadedFor(termId);
+      // never leave another term's students and fees up to record money against
+      if (shown.current !== id) { setStudents([]); setCharges([]); setRoster([]); }
     }
-  }, [termId, ready]);
+    setLoadedFor(id);
+  }, [ready]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { wanted.current = termId; load(); }, [load, termId]);
 
   return { classes, charges, students, roster, types, teachers, loading: loadedFor !== termId, error, setError, load };
 }

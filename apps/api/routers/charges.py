@@ -57,6 +57,7 @@ class ChargeOut(BaseModel):
     target_name: str
     student_count: int
     collected: float
+    removable: bool
 
 
 def require_payment_type(db: Session, key: str) -> None:
@@ -115,14 +116,16 @@ def add_charge(db: Session, **fields) -> Charge:
     return charge
 
 
+def _recorded_against(db: Session, charge_ids: list[int]) -> set[int]:
+    """Which of these had money recorded directly against them."""
+    rows = db.query(StudentPayment.charge_id).filter(StudentPayment.charge_id.in_(charge_ids))
+    return {r[0] for r in rows}
+
+
 def delete_unpaid(db: Session, charge: Charge) -> None:
-    """Deletes without committing; refuses once money points at the charge."""
-    # auto-matched money has no charge_id, so ask the ledger what is paid too
-    paid = any(
-        c.id == charge.id and amount > 0
-        for entry in term_ledger(db, charge.term_id).values() for c, amount in entry["charges"]
-    )
-    if paid or db.query(StudentPayment).filter(StudentPayment.charge_id == charge.id).first():
+    """Deletes without committing; refuses once money was recorded against it.
+    Money that only spilled onto it, or was bank-matched, reflows to other fees."""
+    if _recorded_against(db, [charge.id]):
         raise HTTPException(400, f"Money has been recorded against '{charge.name}', so it can't be deleted")
     AuditLogger.log_delete(db, "charge", charge.id, _values(charge))
     db.delete(charge)
@@ -133,6 +136,7 @@ def _to_out(db: Session, charges: list[Charge], term_id: int) -> list[ChargeOut]
     class_names = {c.code: c.name for c in db.query(Class).all()}
     student_names = dict(db.query(Student.id, Student.name).all())
     rows = [row for entry in ledger.values() for row in entry["charges"]]
+    recorded = _recorded_against(db, [c.id for c in charges])
     out = []
     for charge in charges:
         paid = [amount for c, amount in rows if c.id == charge.id]
@@ -141,7 +145,7 @@ def _to_out(db: Session, charges: list[Charge], term_id: int) -> list[ChargeOut]
             term_id=charge.term_id, class_code=charge.class_code, student_id=charge.student_id,
             target_name=(class_names.get(charge.class_code, charge.class_code) if charge.class_code
                          else student_names.get(charge.student_id, "Unknown student")),
-            student_count=len(paid), collected=sum(paid),
+            student_count=len(paid), collected=round(sum(paid), 2), removable=charge.id not in recorded,
         ))
     return out
 

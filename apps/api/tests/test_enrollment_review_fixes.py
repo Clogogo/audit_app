@@ -236,7 +236,7 @@ def test_payment_type_column_fits_the_longest_key():
 
 # 6. totals agree
 
-def test_overpaying_one_fee_does_not_settle_a_different_one(client, db_session):
+def test_overpaying_one_fee_pays_the_next_one_and_totals_agree(client, db_session):
     term = _make_term(db_session)
     student, enrollment = _enrol(client, term)
     trip = _charge(client, term, amount=2000, class_code="N1").json()
@@ -245,9 +245,9 @@ def test_overpaying_one_fee_does_not_settle_a_different_one(client, db_session):
 
     row = _roster(client, term)["Jane Doe"]
 
-    assert sorted(c["paid"] for c in row["charges"]) == [0, 2000]
+    assert sorted(c["paid"] for c in row["charges"]) == [2000, 3000]
     collected = sorted(c["collected"] for c in client.get("/charges/", params={"term_id": term.id}).json())
-    assert collected == [0, 2000]
+    assert collected == [2000, 3000]
 
 
 def test_extra_money_moves_to_the_next_fee_of_the_same_type(client, db_session):

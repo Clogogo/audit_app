@@ -133,6 +133,15 @@ class StudentPaymentOut(BaseModel):
         from_attributes = True
 
 
+def _paid_for(used: dict[int, float], names: dict[int, str]) -> str:
+    """What one lot of money actually paid, for its line under "Money received"."""
+    if not used:
+        return "Extra: no fee left to pay"
+    if len(used) == 1:
+        return names[next(iter(used))]
+    return " + ".join(f"{names[i]} " + f"₦{amount:,.2f}".removesuffix(".00") for i, amount in used.items())
+
+
 def _to_enrollment_out(enrollment: Enrollment, term: Term) -> EnrollmentOut:
     return EnrollmentOut(
         id=enrollment.id, student_id=enrollment.student_id, term_id=enrollment.term_id,
@@ -204,7 +213,6 @@ def list_enrollments_for_term(term_id: int, db: Session = Depends(get_db)):
     )
     ledger = term_ledger(db, term_id)
     charge_names = {c.id: c.name for c in db.query(Charge).filter(Charge.term_id == term_id)}
-    type_labels = dict(db.query(PaymentType.key, PaymentType.label).all())
     banked = {r[0] for r in bank_confirmed_ids(db)}
 
     return [
@@ -223,7 +231,7 @@ def list_enrollments_for_term(term_id: int, db: Session = Depends(get_db)):
                     id=p.id, amount=tx.amount, date=tx.date,
                     # undoing bank-confirmed money only unlinks it, so don't call it "manual"
                     match_method="linked" if p.match_method == "manual" and tx.id in banked else p.match_method,
-                    label=charge_names.get(p.charge_id) or type_labels.get(p.payment_type, p.payment_type),
+                    label=_paid_for(ledger[e.id]["paid_by"].get(p.id, {}), charge_names),
                 )
                 for p, tx in ledger[e.id]["receipts"]
             ],

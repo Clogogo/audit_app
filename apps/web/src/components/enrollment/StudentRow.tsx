@@ -22,7 +22,7 @@ interface Props {
 
 /** One student: reference, balance, and their fees when opened. */
 export function StudentRow({ student: s, row, open, copied, onToggle, onCopy, onEdit, onEnroll, onAddPayment, onChanged }: Props) {
-  const balance = row ? row.total_due - row.charges.reduce((sum, c) => sum + c.paid, 0) : 0;
+  const balance = row ? Math.round((row.total_due - row.charges.reduce((sum, c) => sum + c.paid, 0)) * 100) / 100 : 0;
   return (
     <li className={cn('py-3', !s.is_active && 'opacity-60')}>
       <div className="flex flex-wrap items-center gap-3">

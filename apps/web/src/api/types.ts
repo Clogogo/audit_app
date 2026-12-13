@@ -227,6 +227,8 @@ export interface Charge {
   target_name: string;
   student_count: number;
   collected: number;
+  /** false once money was recorded directly against it */
+  removable: boolean;
 }
 
 export interface ChargeIn {

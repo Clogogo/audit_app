@@ -52,7 +52,7 @@ export function Classes() {
   const shown = classes.filter((c) => !searching || inClass(c.code).length > 0);
   const to = (code: string) => `/enrollment/classes/${code}${searching ? `?q=${encodeURIComponent(searching)}` : ''}`;
   const names = (list: Student[]) => searching && (
-    <p className="truncate text-xs font-medium">{list.map((s) => s.name).join(', ')}</p>
+    <p className="break-words text-xs font-medium">{list.map((s) => s.name).join(', ')}</p>
   );
 
   return (

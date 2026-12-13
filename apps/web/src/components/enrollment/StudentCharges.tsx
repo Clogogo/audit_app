@@ -29,7 +29,7 @@ export function StudentCharges({ row, onRecorded }: { row: EnrollmentForTerm; on
     }
   };
 
-  const extra = row.amount_paid - row.charges.reduce((sum, c) => sum + c.paid, 0);
+  const extra = Math.round((row.amount_paid - row.charges.reduce((sum, c) => sum + c.paid, 0)) * 100) / 100;
 
   return (
     <>
@@ -66,7 +66,7 @@ export function StudentCharges({ row, onRecorded }: { row: EnrollmentForTerm; on
           <ul>
             {row.receipts.map((r) => (
               <li key={r.id} className="flex items-center gap-2 py-1 text-xs">
-                <span className="min-w-0 flex-1 truncate">{r.label}</span>
+                <span className="min-w-0 flex-1 break-words">{r.label}</span>
                 <span className="text-muted-foreground">{r.date}</span>
                 <span className="tabular-nums">{money(r.amount)}</span>
                 <Button size="sm" variant="ghost" onClick={() => setUndoing(r)} aria-label={`Undo ${money(r.amount)} for ${r.label}, ${row.student_name}`}>
@@ -104,7 +104,7 @@ export function StudentCharges({ row, onRecorded }: { row: EnrollmentForTerm; on
 function RecordMoneyDialog({ row, charge, onClose, onSaved }: {
   row: EnrollmentForTerm; charge: ChargeStatus; onClose: () => void; onSaved: () => void;
 }) {
-  const [amount, setAmount] = useState(String(charge.amount - charge.paid));
+  const [amount, setAmount] = useState(String(Math.round((charge.amount - charge.paid) * 100) / 100));
   const [date, setDate] = useState(today);
   const [description, setDescription] = useState('');
   const [saving, setSaving] = useState(false);
