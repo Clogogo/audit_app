@@ -15,26 +15,23 @@ export function StudentDialog({ student, into, onClose, onSaved }: {
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // kept once saved, so retrying a failed enrollment doesn't add the student twice
-  const [added, setAdded] = useState<Student | null>(null);
+  // one per dialog, so a retried save can't add the student twice
+  const [requestKey] = useState(() => crypto.randomUUID());
+  const [failed, setFailed] = useState(false);
 
   const save = async () => {
     if (!form.name.trim()) return setError('Student name is required.');
     setSaving(true);
     setError(null);
-    let saved = student ?? added;
     try {
-      if (saved) await updateStudent(saved.id, form);
-      else {
-        saved = await createStudent(form);
-        setAdded(saved);
-      }
-      if (into) await createEnrollment(saved.id, { term_id: into.term.id, class_code: into.klass.code });
+      if (student) await updateStudent(student.id, form);
+      else await createStudent({ ...form, enroll: into && { term_id: into.term.id, class_code: into.klass.code } }, requestKey);
       onSaved();
     } catch (err) {
-      setError(into && saved
-        ? `${form.name.trim()} was saved, but not enrolled. ${apiError(err, 'Try again.')}`
-        : apiError(err, 'Could not save the student.'));
+      // 409: an earlier try did save, and only its reply was lost
+      if (!student && (err as { response?: { status?: number } }).response?.status === 409) return onSaved();
+      setError(apiError(err, 'Could not save the student.'));
+      setFailed(true);
       setSaving(false);
     }
   };
@@ -46,8 +43,8 @@ export function StudentDialog({ student, into, onClose, onSaved }: {
       submitLabel={student ? 'Save changes' : into ? 'Add and enroll' : 'Add student'}
       saving={saving}
       error={error}
-      // a student saved without a class still has to show up
-      onClose={added ? onSaved : onClose}
+      // a failed save may still have reached the server: reload on the way out
+      onClose={failed ? onSaved : onClose}
       onSubmit={save}
     >
       <Field label="Name">

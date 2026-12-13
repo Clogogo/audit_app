@@ -264,6 +264,8 @@ export interface StudentIn {
   guardian_name?: string | null;
   guardian_phone?: string | null;
   is_active?: boolean;
+  /** enroll in the same request, when adding a student */
+  enroll?: EnrollmentIn;
 }
 
 export interface Enrollment {

@@ -111,7 +111,7 @@ interface FormDialogProps {
 /** Mount it to open it, so each form starts from fresh state. */
 export function FormDialog({ title, description, submitLabel, saving, error, onClose, onSubmit, children }: FormDialogProps) {
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
       <DialogContent className="max-h-[90vh] max-w-md overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>

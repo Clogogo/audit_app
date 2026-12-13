@@ -542,8 +542,8 @@ export const deleteCharge = (id: number) =>
 export const listStudents = () =>
   api.get<Student[]>('/students/').then(unwrap);
 
-export const createStudent = (body: StudentIn) =>
-  api.post<Student>('/students/', body).then(unwrap);
+export const createStudent = (body: StudentIn, idempotencyKey: string) =>
+  api.post<Student>('/students/', body, { headers: { 'Idempotency-Key': idempotencyKey } }).then(unwrap);
 
 export const updateStudent = (id: number, body: StudentIn) =>
   api.patch<Student>(`/students/${id}`, body).then(unwrap);

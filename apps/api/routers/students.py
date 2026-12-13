@@ -64,6 +64,10 @@ class EnrollmentIn(BaseModel):
     class_code: str
 
 
+class StudentCreate(StudentIn):
+    enroll: Optional[EnrollmentIn] = None   # add and enroll in one transaction
+
+
 class EnrollmentOut(BaseModel):
     id: int
     student_id: int
@@ -179,11 +183,18 @@ def _student_values(student: Student) -> dict:
 
 
 @router.post("/", response_model=StudentOut, status_code=201)
-def create_student(body: StudentIn, db: Session = Depends(get_db)):
-    student = Student(**body.model_dump())
+def create_student(
+    body: StudentCreate,
+    db: Session = Depends(get_db),
+    idempotency_key: Optional[str] = IdempotencyKeyHeader,
+):
+    reserve_idempotency_key(db, idempotency_key)
+    student = Student(**body.model_dump(exclude={"enroll"}))
     db.add(student)
     db.flush()
     AuditLogger.log_create(db, "student", student.id, _student_values(student))
+    if body.enroll:
+        _enroll(db, student, body.enroll)
     db.commit()
     db.refresh(student)
     return _to_student_out(student)
@@ -265,11 +276,8 @@ def update_student(student_id: int, body: StudentIn, db: Session = Depends(get_d
     return _to_student_out(student)
 
 
-@router.post("/{student_id}/enrollments", response_model=EnrollmentOut, status_code=201)
-def create_enrollment(student_id: int, body: EnrollmentIn, db: Session = Depends(get_db)):
-    student = db.get(Student, student_id)
-    if not student:
-        raise HTTPException(404, "Student not found")
+def _enroll(db: Session, student: Student, body: EnrollmentIn) -> tuple[Enrollment, Term]:
+    """Adds and audits without committing."""
     klass = db.query(Class).filter(Class.code == body.class_code, Class.is_active.is_(True)).first()
     if not klass:
         raise HTTPException(400, f"Unknown class code '{body.class_code}'")
@@ -282,13 +290,13 @@ def create_enrollment(student_id: int, body: EnrollmentIn, db: Session = Depends
         raise HTTPException(400, f"Term '{term.name}' has no academic_year set — cannot assign a serial number")
 
     existing = db.query(Enrollment).filter(
-        Enrollment.student_id == student_id, Enrollment.term_id == body.term_id,
+        Enrollment.student_id == student.id, Enrollment.term_id == body.term_id,
     ).first()
     if existing:
         raise HTTPException(400, f"{student.name} is already enrolled in a class for this term")
 
     serial = next_serial_number(db, academic_year=term.academic_year, class_code=body.class_code)
-    enrollment = Enrollment(student_id=student_id, term_id=body.term_id, class_code=body.class_code, serial_number=serial)
+    enrollment = Enrollment(student_id=student.id, term_id=body.term_id, class_code=body.class_code, serial_number=serial)
     db.add(enrollment)
     try:
         db.flush()
@@ -296,8 +304,17 @@ def create_enrollment(student_id: int, body: EnrollmentIn, db: Session = Depends
         db.rollback()
         raise HTTPException(400, "This student already has an enrollment for this term")
     AuditLogger.log_create(db, "enrollment", enrollment.id, {
-        "student_id": student_id, "term_id": body.term_id, "class_code": body.class_code, "serial_number": serial,
+        "student_id": student.id, "term_id": body.term_id, "class_code": body.class_code, "serial_number": serial,
     })
+    return enrollment, term
+
+
+@router.post("/{student_id}/enrollments", response_model=EnrollmentOut, status_code=201)
+def create_enrollment(student_id: int, body: EnrollmentIn, db: Session = Depends(get_db)):
+    student = db.get(Student, student_id)
+    if not student:
+        raise HTTPException(404, "Student not found")
+    enrollment, term = _enroll(db, student, body)
     db.commit()
     db.refresh(enrollment)
     return _to_enrollment_out(enrollment, term)

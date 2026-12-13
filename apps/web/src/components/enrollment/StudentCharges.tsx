@@ -59,7 +59,7 @@ export function StudentCharges({ row, onRecorded }: { row: EnrollmentForTerm; on
           })}
         </ul>
       )}
-      {extra > 0 && <p className="mt-2 text-xs text-muted-foreground">{money(extra)} received beyond these payments.</p>}
+      {extra > 0 && <p className="mt-2 text-xs text-muted-foreground">{money(extra)} paid above this term's fees. It is not carried over to next term.</p>}
       {row.receipts.length > 0 && (
         <div className="mt-3 border-t border-border pt-2">
           <p className="text-xs font-medium text-muted-foreground">Money received</p>

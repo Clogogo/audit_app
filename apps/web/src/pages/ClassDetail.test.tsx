@@ -12,35 +12,57 @@ const open = (path: string) => render(
   </MemoryRouter>,
 );
 
+const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Add and enroll' }));
 const addChi = async () => {
+  api.createStudent.mockClear();
   open('/enrollment/classes/P1');
   fireEvent.click(await screen.findByRole('button', { name: 'Add student' }));
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Chi Eze' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add and enroll' }));
+  submit();
 };
+const formGone = () => waitFor(() => expect(screen.queryByRole('button', { name: 'Add and enroll' })).toBeNull());
 
 describe('Class page', () => {
-  it('adds a student and enrolls them in this class in one go', async () => {
-    api.createStudent.mockClear();
-    api.createEnrollment.mockClear();
+  it('adds a student and enrolls them in this class in one request', async () => {
     await addChi();
 
-    await waitFor(() => expect(api.createEnrollment).toHaveBeenCalledWith(9, { term_id: 1, class_code: 'P1' }));
-    expect(api.createStudent).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Add and enroll' })).toBeNull());
+    await formGone();
+    expect(api.createStudent).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Chi Eze', enroll: { term_id: 1, class_code: 'P1' } }), expect.any(String));
   });
 
-  it('does not add the student twice when enrolling is retried', async () => {
-    api.createStudent.mockClear();
-    api.createEnrollment.mockClear();
-    api.createEnrollment.mockRejectedValueOnce(new Error('offline'));
+  it('retries with the same key, and takes "already submitted" as saved', async () => {
+    api.createStudent.mockRejectedValueOnce(new Error('connection lost'));
+    api.createStudent.mockRejectedValueOnce({ response: { status: 409 } });
     await addChi();
-    expect(await screen.findByText(/saved, but not enrolled/i)).toBeTruthy();
+    await screen.findByText('Could not save the student.');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add and enroll' }));
+    submit();
 
-    await waitFor(() => expect(api.createEnrollment).toHaveBeenCalledTimes(2));
-    expect(api.createStudent).toHaveBeenCalledTimes(1);
+    await formGone();
+    const keys = api.createStudent.mock.calls.map((call) => (call as unknown[])[1]);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  it('reloads the list when closed after a failed save, in case it did save', async () => {
+    api.createStudent.mockRejectedValueOnce(new Error('connection lost'));
+    await addChi();
+    await screen.findByText('Could not save the student.');
+    api.listStudents.mockClear();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(api.listStudents).toHaveBeenCalled());
+  });
+
+  it('cannot be dismissed while it is saving', async () => {
+    api.createStudent.mockImplementationOnce(() => new Promise(() => {}));
+    await addChi();
+
+    fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Escape' });
+
+    expect(screen.queryByLabelText('Name')).not.toBeNull();
   });
 
   it('shows the class’s students, their balance and their fees', async () => {
