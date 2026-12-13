@@ -1,7 +1,7 @@
 from datetime import datetime, date
 from typing import Optional
 from sqlalchemy import (
-    Integer, String, Float, Date, DateTime, ForeignKey, Text, Enum, Index, Boolean, UniqueConstraint
+    Integer, String, Float, Date, DateTime, ForeignKey, Text, Enum, Index, Boolean, CheckConstraint, UniqueConstraint
 )
 from sqlalchemy.sql import func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -448,8 +448,63 @@ class Term(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String(100))
     term_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # 1/2/3 within the school year — used to build student payment-reference codes (MLS/{class_code}/{term_number}{serial:02d})
+    academic_year: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # e.g. 2026 for the 2026/2027 school year — shared by all terms of that year, so student serial numbers pool across them instead of resetting each term
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Class(Base):
+    """A class/grade level, CRUD-managed by admins — not hardcoded, so a
+    new class can be added without a code change. `code` is what
+    Enrollment.class_code and the payment-reference format embed."""
+    __tablename__ = "classes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    code: Mapped[str] = mapped_column(String(5), unique=True)
+    name: Mapped[str] = mapped_column(String(100))
+    teacher_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("staff.id", ondelete="SET NULL"), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    teacher: Mapped[Optional["Staff"]] = relationship("Staff")
+
+    @property
+    def teacher_name(self) -> Optional[str]:
+        return self.teacher.full_name if self.teacher else None
+
+
+class PaymentType(Base):
+    """A kind of fee a student can pay (school fee, lesson fee, party money,
+    book money, ...) — CRUD-managed, not hardcoded, so a new fee type can be
+    added without a code change. `key` is the stable identifier stored on
+    StudentPayment.payment_type; it never changes after creation."""
+    __tablename__ = "payment_types"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    key: Mapped[str] = mapped_column(String(30), unique=True)
+    label: Mapped[str] = mapped_column(String(100))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Charge(Base):
+    """A fee students owe — the UI calls this a "payment". It targets exactly
+    one of a class (everyone enrolled in it that term, including late
+    joiners) or a single student. Money actually received is a
+    StudentPayment, which may point back here."""
+    __tablename__ = "charges"
+    __table_args__ = (
+        CheckConstraint("(class_code IS NULL) <> (student_id IS NULL)", name="ck_charge_one_target"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    amount: Mapped[float] = mapped_column(Float)
+    payment_type: Mapped[str] = mapped_column(String(30))  # PaymentType.key
+    term_id: Mapped[int] = mapped_column(Integer, ForeignKey("terms.id", ondelete="CASCADE"), index=True)
+    class_code: Mapped[Optional[str]] = mapped_column(String(5), nullable=True)
+    student_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("students.id", ondelete="CASCADE"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -478,6 +533,7 @@ class Enrollment(Base):
     __tablename__ = "enrollments"
     __table_args__ = (
         UniqueConstraint("term_id", "class_code", "serial_number", name="uq_enrollment_term_class_serial"),
+        UniqueConstraint("student_id", "term_id", name="uq_enrollment_student_term"),  # one class per student per term
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -504,11 +560,21 @@ class StudentPayment(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     enrollment_id: Mapped[int] = mapped_column(Integer, ForeignKey("enrollments.id", ondelete="CASCADE"))
     transaction_id: Mapped[int] = mapped_column(Integer, ForeignKey("transactions.id", ondelete="CASCADE"), unique=True)  # a transaction can only ever belong to one student
-    match_method: Mapped[str] = mapped_column(String(20))  # exact_code | name_match | manual
+    match_method: Mapped[str] = mapped_column(String(20))  # manual (recorded) | linked | exact_code | name_match
+    payment_type: Mapped[str] = mapped_column(String(30))  # PaymentType.key
+    charge_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("charges.id"), nullable=True)  # which charge this money was recorded against
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     enrollment: Mapped["Enrollment"] = relationship("Enrollment", back_populates="payments")
     transaction: Mapped["Transaction"] = relationship("Transaction")
+
+
+class RejectedMatch(Base):
+    """A match a person undid, so Auto-Match doesn't make it again."""
+    __tablename__ = "rejected_matches"
+
+    transaction_id: Mapped[int] = mapped_column(Integer, ForeignKey("transactions.id", ondelete="CASCADE"), primary_key=True)
+    enrollment_id: Mapped[int] = mapped_column(Integer, ForeignKey("enrollments.id", ondelete="CASCADE"), primary_key=True)
 
 
 class InventoryItem(Base):

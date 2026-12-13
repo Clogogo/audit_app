@@ -59,6 +59,7 @@ export interface Transaction {
   duplicate_of_id?: number;
   duplicate_reviewed?: boolean;
   duplicate_confidence?: number;
+  student_name?: string | null; // Duplicates queue only
 }
 
 export interface TransactionCreate {
@@ -159,6 +160,8 @@ export interface Term {
   name: string;
   start_date: string;
   end_date: string;
+  term_number?: number | null;
+  academic_year?: number | null;
   created_at: string;
 }
 
@@ -166,6 +169,184 @@ export interface TermCreate {
   name: string;
   start_date: string;
   end_date: string;
+  term_number?: number | null;
+  academic_year?: number | null;
+}
+
+export interface PaymentTypeRef {
+  id: number;
+  key: string;
+  label: string;
+}
+
+export interface Teacher {
+  id: number;
+  full_name: string;
+  role: string | null;
+}
+
+export interface Class {
+  id: number;
+  code: string;
+  name: string;
+  teacher_id: number | null;
+  teacher_name: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface NewCharge {
+  name: string;
+  amount: number;
+  payment_type?: string; // left out, the payment's name is its type
+  active?: boolean;      // for a new name: offer it again
+}
+
+export interface ClassUpdate {
+  name: string;
+  is_active: boolean;
+  teacher_id?: number | null;
+  term_id?: number;
+  add_charges?: NewCharge[];
+  remove_charge_ids?: number[];
+}
+
+export interface ClassIn extends Omit<ClassUpdate, 'is_active'> {
+  code: string;
+}
+
+/** A fee owed by a class or a single student — shown as a "payment" in the UI. */
+export interface Charge {
+  id: number;
+  name: string;
+  amount: number;
+  payment_type: string;
+  term_id: number;
+  class_code: string | null;
+  student_id: number | null;
+  target_name: string;
+  student_count: number;
+  collected: number;
+}
+
+export interface ChargeIn {
+  name: string;
+  amount: number;
+  payment_type?: string; // left out, the payment's name is its type
+  active?: boolean;      // for a new name: offer it again
+  term_id: number;
+  class_code?: string;
+  student_id?: number;
+}
+
+export interface ChargeStatus {
+  id: number;
+  name: string;
+  payment_type: string;
+  amount: number;
+  paid: number;
+}
+
+export interface Student {
+  id: number;
+  name: string;
+  guardian_name?: string | null;
+  guardian_phone?: string | null;
+  is_active: boolean;
+  created_at: string;
+  current_payment_reference?: string | null;
+}
+
+export interface StudentIn {
+  name: string;
+  guardian_name?: string | null;
+  guardian_phone?: string | null;
+  is_active?: boolean;
+}
+
+export interface Enrollment {
+  id: number;
+  student_id: number;
+  term_id: number;
+  class_code: string;
+  serial_number: number;
+  payment_reference: string;
+  created_at: string;
+}
+
+export interface EnrollmentIn {
+  term_id: number;
+  class_code: string;
+}
+
+export interface Receipt {
+  id: number;
+  label: string;
+  amount: number;
+  date: string;
+  match_method: string;
+}
+
+export interface EnrollmentForTerm {
+  enrollment_id: number;
+  student_id: number;
+  student_name: string;
+  class_code: string;
+  serial_number: number;
+  payment_reference: string;
+  charges: ChargeStatus[];
+  receipts: Receipt[];
+  total_due: number;
+  amount_paid: number;
+}
+
+export type PaymentType = string;
+
+export interface PaymentTypeOut {
+  id: number;
+  key: string;
+  label: string;
+  is_active: boolean;
+  created_at: string;
+  used_names?: string[];
+}
+
+export interface PaymentTypeIn {
+  key: string;
+  label: string;
+  is_active?: boolean;
+}
+
+export interface PaymentTypeUpdate {
+  label: string;
+  is_active: boolean;
+}
+
+export interface StudentPayment {
+  id: number;
+  enrollment_id: number;
+  transaction_id: number;
+  match_method: string;
+  payment_type: PaymentType;
+  created_at: string;
+}
+
+export interface RecordPaymentIn {
+  enrollment_id: number;
+  amount: number;
+  date: string;
+  charge_id?: number;
+  payment_type?: PaymentType;
+  description?: string | null;
+  is_new_money?: boolean; // staff saw the matching bank payments: it is none of them
+}
+
+export interface BankPaymentCandidate {
+  id: number;
+  date: string;
+  amount: number;
+  description: string;
+  bank: string | null;
 }
 
 export interface AuditLogEntry {

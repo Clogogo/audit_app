@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import BankStatement, BankTransaction, Transaction, AuditLog, BankAccount
+from utils.bank_match import adopt_bank_account, confirmed_earlier, release_statement
+from utils.hand_recorded import flag_if_hand_recorded
 from schemas import (
     LLMStatementUploadResult,
     LLMBankStatementMetadata,
@@ -394,6 +396,11 @@ async def import_statement_transactions(
         # Get the bank transaction for context
         bank_tx = bank_transactions[item.transaction_index] if 0 <= item.transaction_index < len(bank_transactions) else None
 
+        if bank_tx and bank_tx.matched_transaction_id:
+            used_transaction_ids.add(bank_tx.matched_transaction_id)
+            reconciled_count += 1
+            continue
+
         # Create or find matching transaction
         item_description = item.description.lower()
         candidates_for_date = transactions_by_date.get(item.date, [])
@@ -407,12 +414,15 @@ async def import_statement_transactions(
             ),
             None,
         )
+        if not existing_tx and bank_tx:
+            existing_tx = confirmed_earlier(db, bank_tx, stmt.bank_name, used_transaction_ids)
 
         if existing_tx:
             # Link to existing transaction (reconciliation)
             if bank_tx:
                 bank_tx.matched_transaction_id = existing_tx.id
                 bank_tx.match_status = "matched"
+                adopt_bank_account(db, existing_tx, bank_tx, request.bank_account_id or stmt.bank_account_id)
             used_transaction_ids.add(existing_tx.id)
             reconciled_count += 1
         else:
@@ -436,6 +446,7 @@ async def import_statement_transactions(
                 bank_tx.matched_transaction_id = tx.id
                 bank_tx.match_status = "matched"
 
+            flag_if_hand_recorded(db, tx)
             saved_count += 1
 
     db.commit()
@@ -475,6 +486,8 @@ async def delete_statement(
     stmt = db.query(BankStatement).filter(BankStatement.id == stmt_id).first()
     if not stmt:
         raise HTTPException(status_code=404, detail="Statement not found")
+
+    release_statement(db, stmt_id)
 
     # Delete associated transactions
     db.query(BankTransaction).filter(BankTransaction.statement_id == stmt_id).delete()

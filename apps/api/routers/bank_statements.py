@@ -31,6 +31,8 @@ from parsers.statement_parser import (
     replace_blank_column_names,
 )
 from routers.duplicates import detect_duplicates_for_transaction, mark_as_duplicates
+from utils.bank_match import adopt_bank_account, confirmed_earlier, release_statement
+from utils.hand_recorded import flag_if_hand_recorded
 from schemas import (
     BankAccountReport,
     BankAccountReportSummary,
@@ -341,6 +343,7 @@ def list_bank_statements(db: Session = Depends(get_db)):
 def delete_bank_statement(stmt_id: int, db: Session = Depends(get_db)):
     """Delete a bank statement and all its bank transactions."""
     stmt = get_or_404(db, BankStatement, stmt_id, "Statement")
+    release_statement(db, stmt_id)
     db.delete(stmt)  # cascade deletes all BankTransaction rows
     db.commit()
 
@@ -359,6 +362,7 @@ def batch_delete_bank_statements(body: _BatchDeleteRequest, db: Session = Depend
     for stmt_id in body.ids:
         try:
             stmt = get_or_404(db, BankStatement, stmt_id, "Statement")
+            release_statement(db, stmt_id)
             db.delete(stmt)
             deleted += 1
         except HTTPException:
@@ -691,13 +695,14 @@ def import_statement_transactions(
         # Duplicate check — pass the consumed-IDs set so each match is unique
         existing = _find_duplicate_transaction(
             db, item, stmt.bank_name, bank_tx.reference, already_matched_ids
-        )
+        ) or confirmed_earlier(db, bank_tx, stmt.bank_name, already_matched_ids)
 
         if existing:
             already_matched_ids.add(existing.id)  # consume this match
             bank_tx.matched_transaction_id = existing.id
             bank_tx.match_status = "matched"
             bank_tx.match_confidence = 1.0
+            adopt_bank_account(db, existing, bank_tx, req.bank_account_id or stmt.bank_account_id)
             AuditLogger.log_action(
                 db,
                 "reconciliation",
@@ -797,10 +802,17 @@ def import_statement_transactions(
                         ),
                     )
                 )
+                for line in db.query(BankTransaction).filter(BankTransaction.matched_transaction_id == tx.id):
+                    line.matched_transaction_id = best_match.id
+                    adopt_bank_account(db, best_match, line, tx.bank_account_id)
+                db.flush()
                 db.delete(tx)
                 saved_count -= 1
 
                 duplicates_resolved += 1
+
+        elif flag_if_hand_recorded(db, tx):
+            duplicates_flagged += 1
 
     db.commit()
 

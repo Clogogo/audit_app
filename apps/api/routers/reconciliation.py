@@ -14,6 +14,9 @@ from sqlalchemy.orm import Session, joinedload
 from database import get_db
 from models import BankStatement, BankTransaction, Transaction, AuditLog
 from schemas import ReconciliationStatus, ManualMatchRequest
+from utils.bank_match import adopt_bank_account, release_bank_account
+from utils.hand_recorded import belongs_to_other
+from utils.student_codes import resolve_enrollment_from_code
 
 router = APIRouter(prefix="/reconcile", tags=["reconciliation"], dependencies=[Depends(require_permission("banking"))])
 
@@ -60,7 +63,10 @@ def _auto_match_statement(db: Session, stmt_id: int, stmt_account_id: int | None
         best_tx = None
         best_score = 0.0
 
+        named = resolve_enrollment_from_code(db, btx.description)
         for tx in candidate_tx:
+            if named and belongs_to_other(db, tx, named):
+                continue  # one student's money never confirms another's record
             delta = abs((btx.date - tx.date).days)
             # Fuzzy description / vendor match
             vendor = tx.vendor or ""
@@ -79,6 +85,7 @@ def _auto_match_statement(db: Session, stmt_id: int, stmt_account_id: int | None
         if best_tx and best_score >= 0.4:
             btx.matched_transaction_id = best_tx.id
             btx.match_status = "matched"
+            adopt_bank_account(db, best_tx, btx, stmt_account_id)
             btx.match_confidence = round(best_score, 3)
             matched_count += 1
             db.add(AuditLog(
@@ -120,9 +127,13 @@ def manual_match(req: ManualMatchRequest, db: Session = Depends(get_db)):
     if amount_diff > 0.01 or date_diff > 3:
         status = "discrepancy"
 
+    if btx.matched_transaction_id != tx.id:
+        release_bank_account(db, btx)
     btx.matched_transaction_id = tx.id
     btx.match_status = status
     btx.match_confidence = 1.0 if status == "matched" else 0.5
+    if status == "matched":
+        adopt_bank_account(db, tx, btx, btx.statement.bank_account_id)
     db.add(AuditLog(
         entity_type="reconciliation",
         entity_id=btx.id,
@@ -144,6 +155,7 @@ def unmatch(bank_tx_id: int, db: Session = Depends(get_db)):
     if not btx:
         raise HTTPException(404, "Bank transaction not found")
     old_match = btx.matched_transaction_id
+    release_bank_account(db, btx)
     btx.matched_transaction_id = None
     btx.match_status = "unmatched"
     btx.match_confidence = None

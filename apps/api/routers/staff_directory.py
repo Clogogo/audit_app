@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from database import get_db
 from llm_providers import get_llm_client
-from models import AdvancePayment, PayrollEntry, Staff, StaffLoan, Term
+from models import AdvancePayment, Class, PayrollEntry, Staff, StaffLoan, Term
 from routers.staff_loans import _outstanding as _loan_outstanding
 from schemas import TransactionAISummary
 
@@ -84,6 +84,8 @@ def delete_staff(staff_id: int, db: Session = Depends(get_db)):
     member = db.get(Staff, staff_id)
     if not member:
         raise HTTPException(404, "Staff member not found")
+    # the added column has no FK on existing databases, so clear it here
+    db.query(Class).filter(Class.teacher_id == staff_id).update({"teacher_id": None})
     db.delete(member)
     db.commit()
 

@@ -4,6 +4,7 @@ A transaction is a duplicate only when it matches another on ALL of:
 Date, Amount, Type, Category, Description, Bank — exact match, no fuzzy logic.
 """
 import json
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from utils.auth import require_permission
@@ -11,8 +12,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from database import get_db
-from models import Transaction, AuditLog, BankTransaction
+from models import Transaction, AuditLog, BankTransaction, Enrollment, Student, StudentPayment
 from schemas import TransactionOut
+from utils.audit import AuditLogger, student_payment_values
+from utils.bank_match import hand_over_account
+from utils.hand_recorded import bank_confirmed_ids
 
 router = APIRouter(prefix="/duplicates", tags=["duplicates"], dependencies=[Depends(require_permission("transactions"))])
 
@@ -305,41 +309,113 @@ def list_pending_duplicates(db: Session = Depends(get_db)):
         .order_by(Transaction.date.desc())
         .all()
     )
+    names = _student_names(db, [t.id for t in duplicates])
+    for tx in duplicates:
+        tx.student_name = names.get(tx.id)
     return duplicates
 
 
+def _student_names(db: Session, tx_ids: list[int]) -> dict[int, str]:
+    """{transaction id: student} for the ones counted as a student's money."""
+    return dict(
+        db.query(StudentPayment.transaction_id, Student.name)
+        .join(Enrollment, StudentPayment.enrollment_id == Enrollment.id)
+        .join(Student, Enrollment.student_id == Student.id)
+        .filter(StudentPayment.transaction_id.in_(tx_ids))
+        .all()
+    )
+
+
+def _hand_over_links(db: Session, gone: Transaction, kept: Transaction) -> None:
+    """Before a duplicate is deleted, its bank lines, bank account and student
+    payment move to the transaction that stays."""
+    hand_over_account(db, gone, kept)
+    for line in db.query(BankTransaction).filter(BankTransaction.matched_transaction_id == gone.id):
+        line.matched_transaction_id = kept.id
+        db.add(AuditLog(entity_type="reconciliation", entity_id=line.id, action="moved",
+                        old_values=json.dumps({"matched_transaction_id": gone.id}),
+                        new_values=json.dumps({"matched_transaction_id": kept.id})))
+    payment = db.query(StudentPayment).filter(StudentPayment.transaction_id == gone.id).first()
+    if payment and not db.query(StudentPayment).filter(StudentPayment.transaction_id == kept.id).first():
+        old = student_payment_values(payment)
+        payment.transaction_id = kept.id
+        if payment.match_method == "manual":  # the money is the bank's now: undo only unlinks
+            payment.match_method = "linked"
+        AuditLogger.log_update(db, "student_payment", payment.id, old, student_payment_values(payment))
+    db.flush()
+
+
 @router.post("/{tx_id}/keep")
-def keep_transaction(tx_id: int, db: Session = Depends(get_db)):
+def keep_transaction(tx_id: int, duplicate_id: Optional[int] = None, db: Session = Depends(get_db)):
     """
     Mark this transaction as NOT a duplicate (keep it, discard the other).
-    Also deletes the linked duplicate transaction.
+    Also deletes the linked duplicate transaction. `duplicate_id` is the other
+    one of the pair the person was looking at.
     """
     tx = db.get(Transaction, tx_id)
     if not tx:
         raise HTTPException(404, "Transaction not found")
 
-    duplicate_id = tx.duplicate_of_id
+    # they may have kept the original, which several flagged copies can point at
+    copies = [r[0] for r in db.query(Transaction.id).filter(
+        Transaction.duplicate_of_id == tx_id, Transaction.duplicate_reviewed == False,
+    )]
+    if duplicate_id is not None:
+        if duplicate_id != tx.duplicate_of_id and duplicate_id not in copies:
+            raise HTTPException(400, "Those two transactions are not flagged as a pair")
+    elif tx.duplicate_of_id:
+        duplicate_id = tx.duplicate_of_id
+    elif len(copies) > 1:
+        raise HTTPException(409, "More than one copy is flagged against this transaction. Choose which one to remove.")
+    elif copies:
+        duplicate_id = copies[0]
 
-    # Mark as reviewed
-    tx.is_potential_duplicate = False
-    tx.duplicate_of_id = None
-    tx.duplicate_reviewed = True
-    tx.duplicate_confidence = None
+    names = _student_names(db, [i for i in (tx_id, duplicate_id) if i])
+    students = {
+        r[0] for r in db.query(Enrollment.student_id)
+        .join(StudentPayment, StudentPayment.enrollment_id == Enrollment.id)
+        .filter(StudentPayment.transaction_id.in_([tx_id, duplicate_id]))
+    }
+    if len(students) > 1:
+        raise HTTPException(409, f"These are recorded for two different students ({' and '.join(names.values())}). "
+                                 "Choose Not a Duplicate, or undo the wrong one on the Students page first.")
+
+    keep, gone = tx, db.get(Transaction, duplicate_id) if duplicate_id else None
+    # the bank's record is the one re-imports recognise, so it is the one that stays
+    confirmed = {r[0] for r in bank_confirmed_ids(db)}
+    if gone and gone.id in confirmed and keep.id not in confirmed:
+        keep, gone = gone, keep
+
+    if gone:  # other flagged copies of the one being removed now compare against the survivor
+        db.query(Transaction).filter(
+            Transaction.duplicate_of_id == gone.id, Transaction.id != keep.id,
+            Transaction.duplicate_reviewed == False,
+        ).update({"duplicate_of_id": keep.id}, synchronize_session=False)
+
+    # Mark as reviewed, unless another copy is still waiting on this one
+    waiting = db.query(Transaction.id).filter(
+        Transaction.duplicate_of_id == keep.id, Transaction.duplicate_reviewed == False,
+        Transaction.id != (gone.id if gone else 0),
+    ).first() is not None
+    keep.is_potential_duplicate = waiting
+    keep.duplicate_of_id = None
+    keep.duplicate_reviewed = not waiting
+    keep.duplicate_confidence = None
 
     # Delete the duplicate if it exists
-    if duplicate_id:
-        duplicate = db.get(Transaction, duplicate_id)
-        if duplicate:
-            db.add(AuditLog(
-                entity_type="transaction",
-                entity_id=tx_id,
-                action="resolve_duplicate",
-                old_values=json.dumps({"deleted_duplicate_id": duplicate_id}),
-            ))
-            db.delete(duplicate)
+    if gone:
+        db.add(AuditLog(
+            entity_type="transaction",
+            entity_id=keep.id,
+            action="resolve_duplicate",
+            old_values=json.dumps({"deleted_duplicate_id": gone.id}),
+        ))
+        from routers.transactions import remove_transaction  # transactions imports this router's siblings
+        _hand_over_links(db, gone, keep)
+        remove_transaction(db, gone)
 
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "kept_id": keep.id}
 
 
 @router.post("/{tx_id}/mark-not-duplicate")
@@ -360,7 +436,12 @@ def mark_not_duplicate(tx_id: int, db: Session = Depends(get_db)):
     # Also mark the linked transaction as not a duplicate
     if duplicate_id:
         duplicate = db.get(Transaction, duplicate_id)
-        if duplicate:
+        # the original stays in the queue while another copy still points at it
+        waiting = db.query(Transaction.id).filter(
+            Transaction.duplicate_of_id == duplicate_id, Transaction.id != tx_id,
+            Transaction.duplicate_reviewed == False,
+        ).first()
+        if duplicate and not waiting:
             duplicate.is_potential_duplicate = False
             duplicate.duplicate_of_id = None
             duplicate.duplicate_reviewed = True
