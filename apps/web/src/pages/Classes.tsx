@@ -1,12 +1,11 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { BookOpen, Pencil, Plus, UserPlus } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { BookOpen, Pencil, Plus } from 'lucide-react';
 import { autoMatchStudentPayments } from '../api/client';
 import type { Class, Student } from '../api/types';
 import { cn } from '../lib/utils';
 import { ClassDialog } from '../components/enrollment/ClassDialog';
 import { ClassSummary } from '../components/enrollment/ClassSummary';
-import { StudentDialog } from '../components/enrollment/StudentDialogs';
 import { ErrorNote, TermPicker, apiError, useTerms } from '../components/enrollment/shared';
 import { findStudents, useClassData } from '../components/enrollment/useClassData';
 import { LoadingState, PageHeader, SearchBar } from '../components/shared';
@@ -22,10 +21,8 @@ const cardLink = 'rounded-sm font-semibold after:absolute after:inset-0 after:co
 export function Classes() {
   const { ready, terms, term, termId, setTermId, termError } = useTerms();
   const { classes, charges, students, roster, types, teachers, loading, error, setError, load } = useClassData(termId, ready);
-  const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Class | 'new' | null>(null);
-  const [adding, setAdding] = useState(false);
   const [matching, setMatching] = useState(false);
   const [matchNote, setMatchNote] = useState<string | null>(null);
 
@@ -70,9 +67,6 @@ export function Classes() {
         </div>
         <Button variant="outline" onClick={autoMatch} disabled={matching} title="Give imported bank payments that carry a student's reference to that student">
           {matching ? 'Matching…' : 'Auto-Match bank payments'}
-        </Button>
-        <Button variant="outline" onClick={() => setAdding(true)}>
-          <UserPlus className="h-3.5 w-3.5" /> Add student
         </Button>
       </div>
       <ErrorNote>{termError ?? error}</ErrorNote>
@@ -130,13 +124,6 @@ export function Classes() {
           teachers={teachers}
           onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); load(); }}
-        />
-      )}
-      {adding && (
-        <StudentDialog
-          onClose={() => setAdding(false)}
-          // a new student has no class yet: go where they landed
-          onSaved={() => navigate(`/enrollment/classes/${UNENROLLED}`)}
         />
       )}
     </div>

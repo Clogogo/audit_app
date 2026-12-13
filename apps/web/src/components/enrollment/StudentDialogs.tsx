@@ -3,7 +3,10 @@ import { createEnrollment, createStudent, updateStudent } from '../../api/client
 import type { Class, Student } from '../../api/types';
 import { Field, FormDialog, apiError, fieldClass } from './shared';
 
-export function StudentDialog({ student, onClose, onSaved }: { student?: Student; onClose: () => void; onSaved: () => void }) {
+/** Edits `student`; without one adds a student, and enrolls them when `into` is given. */
+export function StudentDialog({ student, into, onClose, onSaved }: {
+  student?: Student; into?: { term: { id: number; name: string }; klass: Class }; onClose: () => void; onSaved: () => void;
+}) {
   const [form, setForm] = useState({
     name: student?.name ?? '',
     guardian_name: student?.guardian_name ?? '',
@@ -12,28 +15,39 @@ export function StudentDialog({ student, onClose, onSaved }: { student?: Student
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // kept once saved, so retrying a failed enrollment doesn't add the student twice
+  const [added, setAdded] = useState<Student | null>(null);
 
   const save = async () => {
     if (!form.name.trim()) return setError('Student name is required.');
     setSaving(true);
     setError(null);
+    let saved = student ?? added;
     try {
-      if (student) await updateStudent(student.id, form);
-      else await createStudent(form);
+      if (saved) await updateStudent(saved.id, form);
+      else {
+        saved = await createStudent(form);
+        setAdded(saved);
+      }
+      if (into) await createEnrollment(saved.id, { term_id: into.term.id, class_code: into.klass.code });
       onSaved();
     } catch (err) {
-      setError(apiError(err, 'Could not save the student.'));
+      setError(into && saved
+        ? `${form.name.trim()} was saved, but not enrolled. ${apiError(err, 'Try again.')}`
+        : apiError(err, 'Could not save the student.'));
       setSaving(false);
     }
   };
 
   return (
     <FormDialog
-      title={student ? 'Edit student' : 'Add student'}
-      submitLabel={student ? 'Save changes' : 'Add student'}
+      title={student ? 'Edit student' : into ? `Add student to ${into.klass.name}` : 'Add student'}
+      description={into && `Enrolls them for ${into.term.name}. Class payments apply straight away.`}
+      submitLabel={student ? 'Save changes' : into ? 'Add and enroll' : 'Add student'}
       saving={saving}
       error={error}
-      onClose={onClose}
+      // a student saved without a class still has to show up
+      onClose={added ? onSaved : onClose}
       onSubmit={save}
     >
       <Field label="Name">

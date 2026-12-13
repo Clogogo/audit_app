@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Pencil, Plus } from 'lucide-react';
+import { ArrowLeft, Pencil, Plus, UserPlus } from 'lucide-react';
 import type { Student } from '../api/types';
 import { ChargeDialog } from '../components/enrollment/ChargeDialog';
 import { ClassDialog } from '../components/enrollment/ClassDialog';
@@ -22,6 +22,7 @@ export function ClassDetail() {
   const [search, setSearch] = useState(params.get('q') ?? '');
   const [openStudent, setOpenStudent] = useState<number | null>(null);
   const [editingClass, setEditingClass] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [enrolling, setEnrolling] = useState<Student | null>(null);
   const [charging, setCharging] = useState<{ classCode?: string; studentId?: number } | null>(null);
@@ -102,7 +103,16 @@ export function ClassDetail() {
         </Card>
       )}
 
-      <SearchBar value={search} onChange={setSearch} placeholder="Search name or reference…" resultCount={here.length} />
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-56 flex-1">
+          <SearchBar value={search} onChange={setSearch} placeholder="Search name or reference…" resultCount={here.length} />
+        </div>
+        {klass?.is_active && term && (
+          <Button onClick={() => setAdding(true)}>
+            <UserPlus className="h-3.5 w-3.5" /> Add student
+          </Button>
+        )}
+      </div>
       {here.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           {search.trim() ? 'No matching students.' : unenrolled ? 'Everyone has a class this term.' : 'No students enrolled yet.'}
@@ -157,6 +167,13 @@ export function ClassDetail() {
           student={editingStudent}
           onClose={() => setEditingStudent(null)}
           onSaved={() => { setEditingStudent(null); load(); }}
+        />
+      )}
+      {adding && klass && term && (
+        <StudentDialog
+          into={{ term, klass }}
+          onClose={() => setAdding(false)}
+          onSaved={() => { setAdding(false); load(); }}
         />
       )}
       {enrolling && term && (

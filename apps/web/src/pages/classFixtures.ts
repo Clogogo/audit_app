@@ -24,5 +24,8 @@ export const api = {
     enrollment_id: 1, student_id: 7, student_name: 'Ada Obi', class_code: 'P1', serial_number: 1, payment_reference: 'MLS/P1/26-101',
     charges: [owed(1, 10, 10), owed(2, 20), owed(3, 30, 30)], receipts: [], total_due: 60, amount_paid: 40,
   }]),
+  createStudent: vi.fn(async () => student(9, 'Chi Eze')),
+  createEnrollment: vi.fn(async () => ({})),
+  updateStudent: vi.fn(async () => ({})),
   autoMatchStudentPayments: vi.fn(async () => ({ matched: 2, held_for_review: 0 })),
 };
