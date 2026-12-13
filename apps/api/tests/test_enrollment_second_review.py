@@ -170,7 +170,7 @@ def test_already_banked_message_points_to_the_students_page(client, db_session):
     student, enrollment = _enrol(client, term)
     _bank_credit(db_session, description=f"TRF {enrollment['payment_reference']}")
     resp = _record(client, student, enrollment, 2000, payment_type="school_fee")
-    assert "Students page" in resp.json()["detail"]
+    assert "Classes page" in resp.json()["detail"]
 
 
 # 7. custom fee types

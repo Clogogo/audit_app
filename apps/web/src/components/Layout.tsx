@@ -34,7 +34,6 @@ import {
   FileBarChart,
   Gift,
   BookOpen,
-  GraduationCap,
   ClipboardCheck,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
@@ -51,7 +50,6 @@ const topNavItems = [
 ];
 
 const enrollmentSubItems = [
-  { to: '/enrollment/students', icon: GraduationCap, label: 'Students' },
   { to: '/enrollment/classes', icon: BookOpen, label: 'Classes' },
   { to: '/enrollment/payments', icon: Wallet, label: 'Payments' },
 ];

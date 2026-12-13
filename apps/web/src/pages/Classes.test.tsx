@@ -1,33 +1,53 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { Classes } from './Classes';
+import { api } from './classFixtures';
 
-const term = { id: 1, name: 'First Term', start_date: '2026-09-01', end_date: '2026-12-31', term_number: 1, academic_year: 2026 };
-const charge = { term_id: 1, payment_type: 'school_fee', class_code: null, student_id: null, target_name: '' };
-const owed = (id: number, amount: number, paid = 0) => ({ id, name: `Fee ${id}`, payment_type: 'school_fee', amount, paid });
+vi.mock('../api/client', async () => (await import('./classFixtures')).api);
 
-vi.mock('../api/client', () => ({
-  getTerms: vi.fn(async () => [term]),
-  listClasses: vi.fn(async () => [{ id: 1, code: 'P1', name: 'Primary 1', is_active: true, teacher_name: null }]),
-  listPaymentTypes: vi.fn(async () => []),
-  listTeachers: vi.fn(async () => []),
-  listCharges: vi.fn(async () => [
-    { ...charge, id: 1, name: 'School fee', amount: 10, class_code: 'P1', student_count: 1, collected: 10 },
-    { ...charge, id: 2, name: 'Book fee', amount: 20, class_code: 'P1', student_count: 1, collected: 0 },
-    { ...charge, id: 3, name: 'Extra fee', amount: 30, student_id: 7, student_count: 1, collected: 30 },
-  ]),
-  listEnrollmentsForTerm: vi.fn(async () => [{
-    enrollment_id: 1, student_id: 7, student_name: 'Ada', class_code: 'P1', serial_number: 1, payment_reference: 'MLS/P1/26-101',
-    charges: [owed(1, 10, 10), owed(2, 20), owed(3, 30, 30)], receipts: [], total_due: 60, amount_paid: 40,
-  }]),
-}));
+const show = async () => {
+  render(<MemoryRouter><Classes /></MemoryRouter>);
+  await screen.findByText('₦10 of ₦30 collected');
+};
+const href = (name: string) => screen.getByRole('link', { name }).getAttribute('href');
 
 describe('Classes page', () => {
   it("counts only the class's own payments, not a student's extra ones", async () => {
-    render(<MemoryRouter><Classes /></MemoryRouter>);
-
-    expect(await screen.findByText('₦10 of ₦30 collected')).toBeTruthy();
+    await show();
     expect(screen.getByText('₦30 × 1 student')).toBeTruthy();
+  });
+
+  it('is a grid of cards that each open their own page', async () => {
+    await show();
+    expect(href('Primary 1')).toBe('/enrollment/classes/P1');
+    expect(href('Primary 2')).toBe('/enrollment/classes/P2');
+    expect(href('Not enrolled this term')).toBe('/enrollment/classes/unenrolled');
+    expect(screen.queryByText('Ada Obi')).toBeNull();
+  });
+
+  it('narrows to the cards holding the student searched for, and passes the search on', async () => {
+    await show();
+    fireEvent.change(screen.getByPlaceholderText('Search name or reference…'), { target: { value: '26-101' } });
+
+    expect(screen.getByText('Ada Obi')).toBeTruthy();
+    expect(screen.queryByText('Primary 2')).toBeNull();
+    expect(screen.queryByText('Not enrolled this term')).toBeNull();
+    expect(href('Primary 1')).toBe('/enrollment/classes/P1?q=26-101');
+  });
+
+  it('never shows the classes before the term’s students have arrived', async () => {
+    const terms = await api.getTerms();
+    api.getTerms.mockImplementationOnce(() => new Promise((done) => setTimeout(() => done(terms), 50)));
+    render(<MemoryRouter><Classes /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Primary 1' });
+    expect(screen.getByText('1 student')).toBeTruthy();
+  });
+
+  it('runs Auto-Match', async () => {
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-Match bank payments' }));
+    await waitFor(() => expect(api.autoMatchStudentPayments).toHaveBeenCalled());
+    expect(await screen.findByText('Matched 2 bank payments to students.')).toBeTruthy();
   });
 });

@@ -378,7 +378,7 @@ def keep_transaction(tx_id: int, duplicate_id: Optional[int] = None, db: Session
     }
     if len(students) > 1:
         raise HTTPException(409, f"These are recorded for two different students ({' and '.join(names.values())}). "
-                                 "Choose Not a Duplicate, or undo the wrong one on the Students page first.")
+                                 "Choose Not a Duplicate, or undo the wrong one on the Classes page first.")
 
     keep, gone = tx, db.get(Transaction, duplicate_id) if duplicate_id else None
     # the bank's record is the one re-imports recognise, so it is the one that stays

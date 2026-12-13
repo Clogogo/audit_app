@@ -24,7 +24,7 @@ import { StaffLoans } from '../pages/StaffLoans';
 import { AdvancePayments } from '../pages/AdvancePayments';
 import { TeacherBonuses } from '../pages/TeacherBonuses';
 import { StaffDirectory } from '../pages/StaffDirectory';
-import { Students } from '../pages/Students';
+import { ClassDetail } from '../pages/ClassDetail';
 import { Classes } from '../pages/Classes';
 import { Payments } from '../pages/Payments';
 import { Payroll } from '../pages/Payroll';
@@ -82,9 +82,10 @@ export function App() {
                       <Route path="/tax/calendar" element={<PermissionRoute permission="tax"><TaxCalendar /></PermissionRoute>} />
                       <Route path="/tax/school-loans" element={<PermissionRoute permission="tax"><SchoolLoans /></PermissionRoute>} />
                       <Route path="/staff/directory" element={<PermissionRoute permission="staff"><StaffDirectory /></PermissionRoute>} />
-                      <Route path="/students" element={<Navigate to="/enrollment/students" replace />} />
-                      <Route path="/enrollment/students" element={<PermissionRoute permission="transactions"><Students /></PermissionRoute>} />
+                      <Route path="/students" element={<Navigate to="/enrollment/classes" replace />} />
+                      <Route path="/enrollment/students" element={<Navigate to="/enrollment/classes" replace />} />
                       <Route path="/enrollment/classes" element={<PermissionRoute permission="transactions"><Classes /></PermissionRoute>} />
+                      <Route path="/enrollment/classes/:code" element={<PermissionRoute permission="transactions"><ClassDetail /></PermissionRoute>} />
                       <Route path="/enrollment/payments" element={<PermissionRoute permission="transactions"><Payments /></PermissionRoute>} />
                       <Route path="/enrollment/payment-types" element={<Navigate to="/enrollment/payments" replace />} />
                       <Route path="/staff/loans" element={<PermissionRoute permission="staff"><StaffLoans /></PermissionRoute>} />

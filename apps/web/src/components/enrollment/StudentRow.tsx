@@ -1,0 +1,79 @@
+import { Check, ChevronDown, Copy, Pencil, Plus, UserPlus } from 'lucide-react';
+import type { EnrollmentForTerm, Student } from '../../api/types';
+import { cn } from '../../lib/utils';
+import { Badge } from '../ui/badge';
+import { Button } from '../ui/button';
+import { StudentCharges } from './StudentCharges';
+import { money } from './shared';
+
+interface Props {
+  student: Student;
+  /** This term's enrollment, if any. */
+  row?: EnrollmentForTerm;
+  open: boolean;
+  copied: boolean;
+  onToggle: () => void;
+  onCopy: (reference: string) => void;
+  onEdit: () => void;
+  onEnroll?: () => void;
+  onAddPayment: () => void;
+  onChanged: () => void;
+}
+
+/** One student: reference, balance, and their fees when opened. */
+export function StudentRow({ student: s, row, open, copied, onToggle, onCopy, onEdit, onEnroll, onAddPayment, onChanged }: Props) {
+  const balance = row ? row.total_due - row.charges.reduce((sum, c) => sum + c.paid, 0) : 0;
+  return (
+    <li className={cn('py-3', !s.is_active && 'opacity-60')}>
+      <div className="flex flex-wrap items-center gap-3">
+        <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
+          {s.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}
+        </span>
+        <div className="min-w-40 flex-1">
+          <p className="truncate text-sm font-medium">{s.name}</p>
+          <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+            {row && (
+              <button type="button" onClick={() => onCopy(row.payment_reference)} aria-label={`Copy account reference ${row.payment_reference}`} className="flex items-center gap-1 rounded-sm font-mono hover:text-foreground">
+                {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                {row.payment_reference}
+              </button>
+            )}
+            {s.guardian_name && <span>{s.guardian_name}{s.guardian_phone ? ` · ${s.guardian_phone}` : ''}</span>}
+            {!s.is_active && <span>Inactive</span>}
+          </div>
+        </div>
+
+        {row && row.total_due > 0 && (
+          balance > 0
+            ? <Badge variant="outline" className="tabular-nums">{money(balance)} owing</Badge>
+            : <Badge variant="income">Paid up</Badge>
+        )}
+
+        <div className="flex shrink-0 items-center gap-1">
+          {onEnroll && (
+            <Button size="sm" variant="outline" onClick={onEnroll}>
+              <UserPlus className="h-3.5 w-3.5" /> Enroll
+            </Button>
+          )}
+          <Button size="icon" variant="ghost" aria-label={`Edit ${s.name}`} onClick={onEdit}>
+            <Pencil className="h-3.5 w-3.5" />
+          </Button>
+          {row && (
+            <Button size="icon" variant="ghost" aria-label={`Payments for ${s.name}`} aria-expanded={open} onClick={onToggle}>
+              <ChevronDown className={cn('h-4 w-4 transition-transform', open && 'rotate-180')} />
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {row && open && (
+        <div className="mt-3 rounded-lg bg-muted/40 p-3 sm:ml-12">
+          <StudentCharges row={row} onRecorded={onChanged} />
+          <Button size="sm" variant="ghost" className="mt-2" onClick={onAddPayment}>
+            <Plus className="h-3.5 w-3.5" /> Add payment for this student
+          </Button>
+        </div>
+      )}
+    </li>
+  );
+}

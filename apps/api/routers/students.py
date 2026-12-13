@@ -373,7 +373,7 @@ def record_payment(
         waiting = banked.duplicate_of_id and not banked.duplicate_reviewed
         raise HTTPException(400, "This money is already in the books from a bank import. " + (
             "It is waiting on the Duplicates page: decide there first." if waiting
-            else "Use Auto-Match on the Students page to give it to the student."))
+            else "Use Auto-Match on the Classes page to give it to the student."))
 
     if not body.is_new_money:
         found = unassigned_bank_payments(db, enrollment, body.amount, body.date)

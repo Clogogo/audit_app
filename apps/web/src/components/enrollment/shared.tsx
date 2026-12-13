@@ -19,24 +19,33 @@ export const apiError = (err: unknown, fallback: string) => {
   return typeof detail === 'string' ? detail : fallback;
 };
 
-/** Saved terms, defaulting to the one running today (else the latest). */
+// the term picked on one page stays picked on the next
+let chosenTerm: number | '' = '';
+
+/** Saved terms, defaulting to the one last picked, else the one running today (else the latest). */
 export function useTerms() {
   const [terms, setTerms] = useState<Term[]>([]);
   const [termId, setTermId] = useState<number | ''>('');
   const [error, setError] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     getTerms()
       .then((list) => {
         const now = today();
-        const current = list.find((t) => t.start_date <= now && now <= t.end_date) ?? list[0];
+        const current = list.find((t) => t.id === chosenTerm)
+          ?? list.find((t) => t.start_date <= now && now <= t.end_date) ?? list[0];
         setTerms(list);
         setTermId(current?.id ?? '');
       })
-      .catch((err) => setError(apiError(err, 'Failed to load terms.')));
+      .catch((err) => setError(apiError(err, 'Failed to load terms.')))
+      .finally(() => setReady(true));
   }, []);
 
-  return { terms, termId, setTermId, termError: error, term: terms.find((t) => t.id === termId) };
+  const pick = (id: number | '') => { chosenTerm = id; setTermId(id); };
+
+  // ready: the term list is in, so termId is the one to load
+  return { ready, terms, termId, setTermId: pick, termError: error, term: terms.find((t) => t.id === termId) };
 }
 
 export function TermPicker({ terms, value, onChange }: { terms: Term[]; value: number | ''; onChange: (id: number | '') => void }) {

@@ -1,178 +1,126 @@
-import { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Pencil, Plus } from 'lucide-react';
-import { listCharges, listClasses, listEnrollmentsForTerm, listPaymentTypes, listTeachers } from '../api/client';
-import type { Charge, Class, EnrollmentForTerm, PaymentTypeOut, Teacher } from '../api/types';
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { BookOpen, Pencil, Plus, UserPlus } from 'lucide-react';
+import { autoMatchStudentPayments } from '../api/client';
+import type { Class, Student } from '../api/types';
 import { cn } from '../lib/utils';
-import { ChargeDialog } from '../components/enrollment/ChargeDialog';
 import { ClassDialog } from '../components/enrollment/ClassDialog';
-import { StudentCharges } from '../components/enrollment/StudentCharges';
-import { ErrorNote, Progress, TermPicker, apiError, money, useTerms } from '../components/enrollment/shared';
-import { LoadingState, PageHeader } from '../components/shared';
-import { Badge } from '../components/ui/badge';
+import { ClassSummary } from '../components/enrollment/ClassSummary';
+import { StudentDialog } from '../components/enrollment/StudentDialogs';
+import { ErrorNote, TermPicker, apiError, useTerms } from '../components/enrollment/shared';
+import { findStudents, useClassData } from '../components/enrollment/useClassData';
+import { LoadingState, PageHeader, SearchBar } from '../components/shared';
 import { Button } from '../components/ui/button';
 import { Card, CardContent } from '../components/ui/card';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../components/ui/dialog';
+
+// class codes are capitals, so this can't be one
+const UNENROLLED = 'unenrolled';
+
+// the title link covers the whole card; anything else clickable sits above it
+const cardLink = 'rounded-sm font-semibold after:absolute after:inset-0 after:content-[""] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring';
 
 export function Classes() {
-  const { terms, term, termId, setTermId, termError } = useTerms();
-  const [classes, setClasses] = useState<Class[]>([]);
-  const [charges, setCharges] = useState<Charge[]>([]);
-  const [roster, setRoster] = useState<EnrollmentForTerm[]>([]);
-  const [types, setTypes] = useState<PaymentTypeOut[]>([]);
-  const [teachers, setTeachers] = useState<Teacher[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [openCode, setOpenCode] = useState<string | null>(null);
+  const { ready, terms, term, termId, setTermId, termError } = useTerms();
+  const { classes, charges, students, roster, types, teachers, loading, error, setError, load } = useClassData(termId, ready);
+  const navigate = useNavigate();
+  const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Class | 'new' | null>(null);
-  const [chargingCode, setChargingCode] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [matching, setMatching] = useState(false);
+  const [matchNote, setMatchNote] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const autoMatch = async () => {
+    setMatching(true);
+    setMatchNote(null);
     try {
-      const [cl, ty, te, ch, ro] = await Promise.all([
-        listClasses(), listPaymentTypes(), listTeachers(),
-        termId ? listCharges(termId) : [], termId ? listEnrollmentsForTerm(termId) : [],
-      ]);
-      setClasses(cl); setTypes(ty); setTeachers(te); setCharges(ch); setRoster(ro); setError(null);
+      const { matched, held_for_review: held } = await autoMatchStudentPayments();
+      await load();
+      setMatchNote(`Matched ${matched} bank payment${matched !== 1 ? 's' : ''} to students.` +
+        (held ? ` ${held} may already have been recorded by hand: check Duplicates.` : ''));
     } catch (err) {
-      setError(apiError(err, 'Failed to load classes.'));
+      setError(apiError(err, 'Auto-Match failed.'));
     } finally {
-      setLoading(false);
+      setMatching(false);
     }
-  }, [termId]);
+  };
 
-  useEffect(() => { load(); }, [load]);
-
-  const open = classes.find((c) => c.code === openCode);
-  const openStudents = roster.filter((r) => r.class_code === openCode);
-  const openCharges = charges.filter((c) => c.class_code === openCode);
+  const codes = new Map(roster.map((r) => [r.student_id, r.class_code]));
+  const searching = search.trim();
+  const found = findStudents(students, roster, search);
+  const inClass = (code?: string) => found.filter((s) => codes.get(s.id) === code);
+  const unenrolled = inClass(undefined);
+  const shown = classes.filter((c) => !searching || inClass(c.code).length > 0);
+  const to = (code: string) => `/enrollment/classes/${code}${searching ? `?q=${encodeURIComponent(searching)}` : ''}`;
+  const names = (list: Student[]) => searching && (
+    <p className="truncate text-xs font-medium">{list.map((s) => s.name).join(', ')}</p>
+  );
 
   return (
     <div className="space-y-6">
       <PageHeader
         icon={BookOpen}
         title="Classes"
-        description="Open a class to see its payments and who has paid"
+        description="Open a class to see its students and who has paid"
         action={{ label: 'Add class', icon: Plus, onClick: () => setEditing('new') }}
       />
-      <TermPicker terms={terms} value={termId} onChange={setTermId} />
+      <div className="flex flex-wrap items-center gap-3">
+        <TermPicker terms={terms} value={termId} onChange={setTermId} />
+        <div className="min-w-56 flex-1">
+          <SearchBar value={search} onChange={setSearch} placeholder="Search name or reference…" resultCount={found.length} />
+        </div>
+        <Button variant="outline" onClick={autoMatch} disabled={matching} title="Give imported bank payments that carry a student's reference to that student">
+          {matching ? 'Matching…' : 'Auto-Match bank payments'}
+        </Button>
+        <Button variant="outline" onClick={() => setAdding(true)}>
+          <UserPlus className="h-3.5 w-3.5" /> Add student
+        </Button>
+      </div>
       <ErrorNote>{termError ?? error}</ErrorNote>
+      {matchNote && <p role="status" className="text-sm text-muted-foreground">{matchNote}</p>}
 
       {loading ? (
         <LoadingState />
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {classes.map((c) => {
-            const students = roster.filter((r) => r.class_code === c.code);
-            // only payments linked to the class: a student's own extra ones are not the class's
-            const fees = charges.filter((ch) => ch.class_code === c.code);
-            const due = fees.reduce((sum, ch) => sum + ch.amount * ch.student_count, 0);
-            const paid = fees.reduce((sum, ch) => sum + ch.collected, 0);
-            const each = fees.reduce((sum, ch) => sum + ch.amount, 0);
-            return (
-              <li key={c.id}>
-                <Card className={cn('h-full transition-shadow hover:shadow-md', !c.is_active && 'opacity-60')}>
-                  <CardContent className="space-y-3 p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setOpenCode(c.code)}
-                        className="min-w-0 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <h2 className="truncate font-semibold hover:underline">{c.name}</h2>
-                        <p className="font-mono text-xs text-muted-foreground">{c.code}</p>
-                      </button>
-                      <Button size="icon" variant="ghost" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c)}>
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
+          {shown.map((c) => (
+            <li key={c.id}>
+              <Card className={cn('relative h-full transition-shadow hover:shadow-md', !c.is_active && 'opacity-60')}>
+                <CardContent className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h2 className="truncate"><Link to={to(c.code)} className={cardLink}>{c.name}</Link></h2>
+                      <p className="font-mono text-xs text-muted-foreground">{c.code}</p>
                     </div>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {c.teacher_name ? `Class teacher: ${c.teacher_name}` : 'No class teacher'}
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      <Badge variant="secondary">{students.length} {students.length === 1 ? 'student' : 'students'}</Badge>
-                      <Badge variant="outline">{fees.length} {fees.length === 1 ? 'payment' : 'payments'}</Badge>
-                      {!c.is_active && <Badge variant="outline">Inactive</Badge>}
-                    </div>
-                    <Progress value={paid} max={due} label={`Collected from ${c.name}`} />
-                    <p className="text-xs text-muted-foreground tabular-nums">
-                      {due ? `${money(paid)} of ${money(due)} collected` : 'Nothing owed yet'}
-                    </p>
-                    {each > 0 && students.length > 0 && (
-                      <p className="text-xs text-muted-foreground tabular-nums">
-                        {money(each)} × {students.length} {students.length === 1 ? 'student' : 'students'}
-                      </p>
-                    )}
-                  </CardContent>
-                </Card>
-              </li>
-            );
-          })}
+                    <Button size="icon" variant="ghost" className="relative z-10" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c)}>
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {c.teacher_name ? `Class teacher: ${c.teacher_name}` : 'No class teacher'}
+                  </p>
+                  {names(inClass(c.code))}
+                  <ClassSummary klass={c} charges={charges} roster={roster} />
+                </CardContent>
+              </Card>
+            </li>
+          ))}
+          {unenrolled.length > 0 && (
+            <li>
+              <Card className="relative h-full border-dashed transition-shadow hover:shadow-md">
+                <CardContent className="space-y-3 p-4">
+                  <h2><Link to={to(UNENROLLED)} className={cardLink}>Not enrolled this term</Link></h2>
+                  <p className="text-xs text-muted-foreground">
+                    {unenrolled.length} {unenrolled.length === 1 ? 'student' : 'students'} with no class yet
+                  </p>
+                  {names(unenrolled)}
+                </CardContent>
+              </Card>
+            </li>
+          )}
+          {searching && found.length === 0 && <li className="text-sm text-muted-foreground">No matching students.</li>}
         </ul>
       )}
 
-      {open && (
-        <Dialog open onOpenChange={(o) => { if (!o) setOpenCode(null); }}>
-          <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>{open.name}</DialogTitle>
-              <DialogDescription>
-                {term ? term.name : 'Select a term to see payments'}
-                {open.teacher_name && ` · Class teacher: ${open.teacher_name}`}
-              </DialogDescription>
-            </DialogHeader>
-            {term && (
-              <>
-                <section className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold">Class payments</h3>
-                    {open.is_active && (
-                      <Button size="sm" onClick={() => setChargingCode(open.code)}>
-                        <Plus className="h-3.5 w-3.5" /> Add payment
-                      </Button>
-                    )}
-                  </div>
-                  {openCharges.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No class-wide payments yet.</p>
-                  ) : (
-                    <ul className="divide-y divide-border rounded-lg border">
-                      {openCharges.map((ch) => (
-                        <li key={ch.id} className="flex justify-between gap-3 px-3 py-2 text-sm">
-                          <span className="truncate">{ch.name}</span>
-                          <span className="shrink-0 tabular-nums">{money(ch.amount)} each</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-                <section className="space-y-3">
-                  <h3 className="text-sm font-semibold">Students</h3>
-                  {openStudents.length === 0 && (
-                    <p className="text-sm text-muted-foreground">No students enrolled. Enroll them from the Students page.</p>
-                  )}
-                  {openStudents.map((r) => (
-                    <div key={r.enrollment_id} className="rounded-lg border p-3">
-                      <p className="text-sm font-semibold">{r.student_name}</p>
-                      <StudentCharges row={r} onRecorded={load} />
-                    </div>
-                  ))}
-                </section>
-              </>
-            )}
-          </DialogContent>
-        </Dialog>
-      )}
-
-      {chargingCode && term && (
-        <ChargeDialog
-          term={term}
-          classes={classes}
-          students={roster}
-          types={types}
-          classCode={chargingCode}
-          onClose={() => setChargingCode(null)}
-          onSaved={() => { setChargingCode(null); load(); }}
-        />
-      )}
       {editing && (
         <ClassDialog
           klass={editing === 'new' ? undefined : editing}
@@ -182,6 +130,13 @@ export function Classes() {
           teachers={teachers}
           onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); load(); }}
+        />
+      )}
+      {adding && (
+        <StudentDialog
+          onClose={() => setAdding(false)}
+          // a new student has no class yet: go where they landed
+          onSaved={() => navigate(`/enrollment/classes/${UNENROLLED}`)}
         />
       )}
     </div>
