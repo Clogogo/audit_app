@@ -22,20 +22,16 @@ The backend deploy job polls the Render API until the new deploy reports `live` 
 ## Branching & release flow
 
 ```
-feature/* ──PR──▶ staging ──PR──▶ main ──auto-deploy──▶ production
+feature/* ──PR──▶ main ──auto-deploy──▶ production
 ```
 
-- **`staging`** — integration branch. PRs require all 4 CI checks to pass (`Backend — checks`, `Backend — tests (Postgres)`, `Frontend — build`, `Frontend — tests`). No required approvals, but branch protection is enforced for admins too.
-- **`main`** — production. Same 4 checks, plus:
-  - `strict` — the PR branch must be up to date with `main` before merging
-  - `required_conversation_resolution` — all GitHub Copilot automated review threads must be resolved before merging
-  - Use `--merge` (regular merge commit) for `staging → main` PRs — **not squash**
+- **`main`** — production. Changes go in through a pull request, which needs:
+  - the four CI checks: `Backend — checks`, `Backend — tests (Postgres)`, `Frontend — build`, `Frontend — tests`
+  - the branch to be up to date with `main`
+  - a successful `Preview – audit-app` deployment from Vercel
+  - every review comment thread marked resolved
 
-GitHub Copilot's automated PR reviewer (`copilot-pull-request-reviewer`) leaves inline comments on most PRs. Treat its findings as you would a human reviewer's — fix real issues, add regression tests, then resolve the thread once addressed (resolving without fixing won't satisfy the `main` branch protection rule's *intent*, but GitHub only enforces that threads are marked resolved, not that they were acted on — don't abuse that).
-
-Standard PR cleanup after merging: delete the feature branch (`gh pr merge --delete-branch`), then `git checkout staging && git pull`.
-
-After every `staging → main` merge, the [Sync main → staging](.github/workflows/sync-main-to-staging.yml) workflow automatically opens a PR merging main back into staging (with auto-merge enabled), so staging never shows as "behind main". To check whether staging and main actually differ in content: `git diff origin/main origin/staging --stat`.
+After merging, delete the feature branch (`gh pr merge --delete-branch`), then `git checkout main && git pull`.
 
 ## Local development
 
