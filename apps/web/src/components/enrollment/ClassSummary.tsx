@@ -7,7 +7,7 @@ export function ClassSummary({ klass, charges, roster }: { klass: Class; charges
   const members = roster.filter((r) => r.class_code === klass.code).length;
   // only payments linked to the class: a student's own extra ones are not the class's
   const fees = charges.filter((ch) => ch.class_code === klass.code);
-  const due = fees.reduce((sum, ch) => sum + ch.amount * ch.student_count, 0);
+  const due = fees.reduce((sum, ch) => sum + ch.expected, 0);
   const paid = fees.reduce((sum, ch) => sum + ch.collected, 0);
   const each = fees.reduce((sum, ch) => sum + ch.amount, 0);
   const students = `${members} ${members === 1 ? 'student' : 'students'}`;

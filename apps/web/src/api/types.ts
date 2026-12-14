@@ -229,6 +229,8 @@ export interface Charge {
   collected: number;
   /** false once money was recorded directly against it */
   removable: boolean;
+  /** what the students owe for it, after discounts */
+  expected: number;
 }
 
 export interface ChargeIn {
@@ -245,8 +247,16 @@ export interface ChargeStatus {
   id: number;
   name: string;
   payment_type: string;
-  amount: number;
+  amount: number;       // what this student owes, after any discount
+  full_amount: number;
   paid: number;
+}
+
+/** A discount off the ticked fees; null means the class fees as they are. */
+export interface Discount {
+  type: 'percent' | 'fixed';
+  value: number;
+  charge_ids: number[];
 }
 
 export interface Student {
@@ -281,6 +291,7 @@ export interface Enrollment {
 export interface EnrollmentIn {
   term_id: number;
   class_code: string;
+  discount?: Discount | null;
 }
 
 export interface Receipt {
@@ -302,6 +313,48 @@ export interface EnrollmentForTerm {
   receipts: Receipt[];
   total_due: number;
   amount_paid: number;
+  paid: number;              // of this term's fees, from anywhere
+  brought_forward: number;   // unpaid from earlier terms
+  credit: number;            // paid above all fees so far
+  from_family: number;
+  from_other_terms: number;
+  discount: Discount | null;
+  family_id: number | null;
+  family_name: string | null;
+}
+
+export interface FamilyIn {
+  name: string;
+  guardian_name?: string | null;
+  guardian_phone?: string | null;
+  /** in the order they are paid */
+  student_ids: number[];
+}
+
+export interface Family extends FamilyIn {
+  id: number;
+  prefix: string;
+}
+
+export interface FamilyMember {
+  student_id: number;
+  student_name: string;
+  class_code: string | null;
+  payment_reference: string | null;
+  discounted: boolean;
+  total_due: number;
+  paid: number;
+  owing: number;
+}
+
+export interface FamilyTerm extends Family {
+  payment_reference: string | null;
+  members: FamilyMember[];
+  total_due: number;
+  paid: number;
+  owing: number;
+  credit: number;
+  receipts: Receipt[];
 }
 
 export type PaymentType = string;

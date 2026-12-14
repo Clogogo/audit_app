@@ -16,7 +16,7 @@ from models import BankStatement, BankTransaction, Transaction, AuditLog
 from schemas import ReconciliationStatus, ManualMatchRequest
 from utils.bank_match import adopt_bank_account, release_bank_account
 from utils.hand_recorded import belongs_to_other
-from utils.student_codes import resolve_enrollment_from_code
+from utils.student_codes import resolve_code
 
 router = APIRouter(prefix="/reconcile", tags=["reconciliation"], dependencies=[Depends(require_permission("banking"))])
 
@@ -63,9 +63,9 @@ def _auto_match_statement(db: Session, stmt_id: int, stmt_account_id: int | None
         best_tx = None
         best_score = 0.0
 
-        named = resolve_enrollment_from_code(db, btx.description)
+        named, named_family = resolve_code(db, btx.description)
         for tx in candidate_tx:
-            if named and belongs_to_other(db, tx, named):
+            if named and belongs_to_other(db, tx, named, bool(named_family)):
                 continue  # one student's money never confirms another's record
             delta = abs((btx.date - tx.date).days)
             # Fuzzy description / vendor match

@@ -1,5 +1,6 @@
 import axios, { type AxiosResponse } from 'axios';
 import type {
+  Discount, Family, FamilyIn, FamilyTerm,
   User,
   UserAdminUpdate,
   Role,
@@ -810,3 +811,23 @@ export const getLedger = (account: string, startDate: string, endDate: string) =
 // Financial Reports hub
 export const getFinancialReport = (slug: string, params: { as_at?: string; start_date?: string }) =>
   api.get<FinancialReport>(`/financial-reports/${slug}`, { params }).then(unwrap);
+
+export const setStudentDiscount = (enrollmentId: number, discount: Discount | null) =>
+  api.put(`/students/enrollments/${enrollmentId}/discount`, { discount }).then(unwrap);
+
+export const listFamilies = () => api.get<Family[]>('/families/').then(unwrap);
+
+export const listFamiliesForTerm = (termId: number) => api.get<FamilyTerm[]>(`/families/term/${termId}`).then(unwrap);
+
+export const createFamily = (body: FamilyIn) => api.post<Family>('/families/', body).then(unwrap);
+
+export const updateFamily = (id: number, body: FamilyIn) => api.patch<Family>(`/families/${id}`, body).then(unwrap);
+
+export const deleteFamily = (id: number) => api.delete(`/families/${id}`).then(unwrap);
+
+export const recordFamilyPayment = (
+  id: number, body: { term_id: number; amount: number; date: string; description?: string; is_new_money: boolean }, idempotencyKey: string,
+) => api.post<StudentPayment>(`/families/${id}/payments/record`, body, { headers: { 'Idempotency-Key': idempotencyKey } }).then(unwrap);
+
+export const linkFamilyPayment = (id: number, body: { term_id: number; transaction_id: number }) =>
+  api.post<StudentPayment>(`/families/${id}/payments`, body).then(unwrap);

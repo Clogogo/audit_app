@@ -109,6 +109,12 @@ def initialize_database() -> None:
         "student_payments": [
             "payment_type VARCHAR(30) DEFAULT 'school_fee'",
             "charge_id INTEGER",
+            "family_id INTEGER",
+        ],
+        "enrollments": [
+            "discount_type VARCHAR(10)",
+            "discount_value REAL",
+            "discount_charge_ids TEXT",
         ],
         "terms": [
             "term_number INTEGER",

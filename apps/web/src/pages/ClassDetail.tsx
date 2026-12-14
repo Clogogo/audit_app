@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Pencil, Plus, UserPlus } from 'lucide-react';
-import type { Student } from '../api/types';
+import type { EnrollmentForTerm, Student } from '../api/types';
 import { ChargeDialog } from '../components/enrollment/ChargeDialog';
 import { ClassDialog } from '../components/enrollment/ClassDialog';
 import { ClassSummary } from '../components/enrollment/ClassSummary';
-import { EnrollDialog, StudentDialog } from '../components/enrollment/StudentDialogs';
+import { DiscountDialog, EnrollDialog, StudentDialog } from '../components/enrollment/StudentDialogs';
 import { StudentRow } from '../components/enrollment/StudentRow';
 import { ErrorNote, TermPicker, money, useTerms } from '../components/enrollment/shared';
 import { findStudents, useClassData } from '../components/enrollment/useClassData';
@@ -23,6 +23,7 @@ export function ClassDetail() {
   const [openStudent, setOpenStudent] = useState<number | null>(null);
   const [editingClass, setEditingClass] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [discounting, setDiscounting] = useState<EnrollmentForTerm | null>(null);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [enrolling, setEnrolling] = useState<Student | null>(null);
   const [charging, setCharging] = useState<{ classCode?: string; studentId?: number } | null>(null);
@@ -132,6 +133,7 @@ export function ClassDetail() {
                 onEdit={() => setEditingStudent(s)}
                 onEnroll={!rows.has(s.id) && term && s.is_active ? () => setEnrolling(s) : undefined}
                 onAddPayment={() => setCharging({ studentId: s.id })}
+                onDiscount={() => setDiscounting(rows.get(s.id) ?? null)}
                 onChanged={load}
               />
             ))}
@@ -171,16 +173,20 @@ export function ClassDetail() {
       )}
       {adding && klass && term && (
         <StudentDialog
-          into={{ term, klass }}
+          into={{ term, klass, fees }}
           onClose={() => setAdding(false)}
           onSaved={() => { setAdding(false); load(); }}
         />
+      )}
+      {discounting && (
+        <DiscountDialog row={discounting} onClose={() => setDiscounting(null)} onSaved={() => { setDiscounting(null); load(); }} />
       )}
       {enrolling && term && (
         <EnrollDialog
           student={enrolling}
           term={term}
           classes={classes.filter((c) => c.is_active)}
+          charges={charges}
           onClose={() => setEnrolling(null)}
           onSaved={() => { setEnrolling(null); load(); }}
         />

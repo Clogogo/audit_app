@@ -26,6 +26,8 @@ import { TeacherBonuses } from '../pages/TeacherBonuses';
 import { StaffDirectory } from '../pages/StaffDirectory';
 import { ClassDetail } from '../pages/ClassDetail';
 import { Classes } from '../pages/Classes';
+import { Families } from '../pages/Families';
+import { FamilyDetail } from '../pages/FamilyDetail';
 import { Payments } from '../pages/Payments';
 import { Payroll } from '../pages/Payroll';
 import { ChartOfAccounts } from '../pages/ChartOfAccounts';
@@ -85,6 +87,8 @@ export function App() {
                       <Route path="/students" element={<Navigate to="/enrollment/classes" replace />} />
                       <Route path="/enrollment/students" element={<Navigate to="/enrollment/classes" replace />} />
                       <Route path="/enrollment/classes" element={<PermissionRoute permission="transactions"><Classes /></PermissionRoute>} />
+                      <Route path="/enrollment/families" element={<PermissionRoute permission="transactions"><Families /></PermissionRoute>} />
+                      <Route path="/enrollment/families/:id" element={<PermissionRoute permission="transactions"><FamilyDetail /></PermissionRoute>} />
                       <Route path="/enrollment/classes/:code" element={<PermissionRoute permission="transactions"><ClassDetail /></PermissionRoute>} />
                       <Route path="/enrollment/payments" element={<PermissionRoute permission="transactions"><Payments /></PermissionRoute>} />
                       <Route path="/enrollment/payment-types" element={<Navigate to="/enrollment/payments" replace />} />

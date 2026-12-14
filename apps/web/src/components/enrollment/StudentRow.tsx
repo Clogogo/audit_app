@@ -17,12 +17,13 @@ interface Props {
   onEdit: () => void;
   onEnroll?: () => void;
   onAddPayment: () => void;
+  onDiscount: () => void;
   onChanged: () => void;
 }
 
 /** One student: reference, balance, and their fees when opened. */
-export function StudentRow({ student: s, row, open, copied, onToggle, onCopy, onEdit, onEnroll, onAddPayment, onChanged }: Props) {
-  const balance = row ? Math.round((row.total_due - row.charges.reduce((sum, c) => sum + c.paid, 0)) * 100) / 100 : 0;
+export function StudentRow({ student: s, row, open, copied, onToggle, onCopy, onEdit, onEnroll, onAddPayment, onDiscount, onChanged }: Props) {
+  const balance = row ? Math.round((row.brought_forward + row.total_due - row.paid) * 100) / 100 : 0;
   return (
     <li className={cn('py-3', !s.is_active && 'opacity-60')}>
       <div className="flex flex-wrap items-center gap-3">
@@ -43,7 +44,9 @@ export function StudentRow({ student: s, row, open, copied, onToggle, onCopy, on
           </div>
         </div>
 
-        {row && row.total_due > 0 && (
+        {row?.discount && <Badge variant="secondary">Discount</Badge>}
+        {row?.family_name && <Badge variant="outline">{row.family_name}</Badge>}
+        {row && (row.total_due > 0 || row.brought_forward > 0) && (
           balance > 0
             ? <Badge variant="outline" className="tabular-nums">{money(balance)} owing</Badge>
             : <Badge variant="income">Paid up</Badge>
@@ -68,9 +71,12 @@ export function StudentRow({ student: s, row, open, copied, onToggle, onCopy, on
 
       {row && open && (
         <div className="mt-3 rounded-lg bg-muted/40 p-3 sm:ml-12">
-          <StudentCharges row={row} onRecorded={onChanged} />
+          <StudentCharges row={row} onRecorded={onChanged} onDiscount={onDiscount} />
           <Button size="sm" variant="ghost" className="mt-2" onClick={onAddPayment}>
             <Plus className="h-3.5 w-3.5" /> Add payment for this student
+          </Button>
+          <Button size="sm" variant="ghost" className="mt-2" onClick={onDiscount}>
+            Discount
           </Button>
         </div>
       )}

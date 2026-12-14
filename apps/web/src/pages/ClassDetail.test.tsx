@@ -28,7 +28,7 @@ describe('Class page', () => {
 
     await formGone();
     expect(api.createStudent).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'Chi Eze', enroll: { term_id: 1, class_code: 'P1' } }), expect.any(String));
+      expect.objectContaining({ name: 'Chi Eze', enroll: { term_id: 1, class_code: 'P1', discount: null } }), expect.any(String));
   });
 
   it('retries with the same key, and takes "already submitted" as saved', async () => {
@@ -92,5 +92,38 @@ describe('Class page', () => {
   it('says so when there is no such class', async () => {
     open('/enrollment/classes/NOPE');
     expect(await screen.findByText('Class not found')).toBeTruthy();
+  });
+
+  it('edits a waived fee from its own line', async () => {
+    const [row] = await api.listEnrollmentsForTerm();
+    api.listEnrollmentsForTerm.mockResolvedValueOnce([{
+      ...row,
+      charges: [{ ...row.charges[0], amount: 0, paid: 0 }],
+      discount: { type: 'percent', value: 100, charge_ids: [1] },
+    } as never]);
+    open('/enrollment/classes/P1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Payments for Ada Obi' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit discount on Fee 1, Ada Obi' }));
+    fireEvent.change(screen.getByLabelText('Percent off'), { target: { value: '50' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await formGone();
+    expect(api.setStudentDiscount).toHaveBeenCalledWith(1, { type: 'percent', value: 50, charge_ids: [1] });
+  });
+
+  it('adds a student with a discount on a ticked fee', async () => {
+    api.createStudent.mockClear();
+    open('/enrollment/classes/P1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add student' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Chi Eze' } });
+    fireEvent.change(screen.getByLabelText('Discount'), { target: { value: 'percent' } });
+    fireEvent.change(screen.getByLabelText('Percent off'), { target: { value: '50' } });
+    fireEvent.click(screen.getByLabelText(/School fee/));
+    submit();
+
+    await formGone();
+    expect(api.createStudent).toHaveBeenCalledWith(
+      expect.objectContaining({ enroll: { term_id: 1, class_code: 'P1', discount: { type: 'percent', value: 50, charge_ids: [1] } } }),
+      expect.any(String));
   });
 });

@@ -4,6 +4,7 @@ student, for one term. A class or student can have any number of them.
 
 Reuses the "transactions" permission, same as students.py/classes.py.
 """
+import json
 import re
 from itertools import count
 from typing import Optional
@@ -58,6 +59,7 @@ class ChargeOut(BaseModel):
     student_count: int
     collected: float
     removable: bool
+    expected: float   # after discounts
 
 
 def require_payment_type(db: Session, key: str) -> None:
@@ -127,6 +129,12 @@ def delete_unpaid(db: Session, charge: Charge) -> None:
     Money that only spilled onto it, or was bank-matched, reflows to other fees."""
     if _recorded_against(db, [charge.id]):
         raise HTTPException(400, f"Money has been recorded against '{charge.name}', so it can't be deleted")
+    # a discount names its fees by id: deleting one would silently end it
+    ticked = db.query(Enrollment.discount_charge_ids).filter(Enrollment.discount_charge_ids.isnot(None))
+    discounted = sum(charge.id in json.loads(ids) for (ids,) in ticked)
+    if discounted:
+        raise HTTPException(400, f"{discounted} student(s) have a discount on '{charge.name}'. Remove the discount "
+                                 "first, or edit the amount on the Payments page instead.")
     AuditLogger.log_delete(db, "charge", charge.id, _values(charge))
     db.delete(charge)
 
@@ -146,6 +154,7 @@ def _to_out(db: Session, charges: list[Charge], term_id: int) -> list[ChargeOut]
             target_name=(class_names.get(charge.class_code, charge.class_code) if charge.class_code
                          else student_names.get(charge.student_id, "Unknown student")),
             student_count=len(paid), collected=round(sum(paid), 2), removable=charge.id not in recorded,
+            expected=round(sum(e["due"].get(charge.id, 0) for e in ledger.values()), 2),
         ))
     return out
 

@@ -75,7 +75,7 @@ def test_a_receipt_no_fee_needed_says_so(client, db_session):
     _record(client, student, enrollment, 30000, charge_id=first["id"], payment_type=None)
     _record(client, student, enrollment, 500, payment_type="lesson_fee")
 
-    assert _labels(client, term)[1] == "Extra: no fee left to pay"
+    assert _labels(client, term)[1] == "Credit: kept for later fees"
 
 
 def _listed(client, term, charge_id):

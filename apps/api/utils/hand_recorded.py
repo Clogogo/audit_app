@@ -3,11 +3,11 @@ and again when the bank statement that contains it is imported."""
 from datetime import timedelta
 from typing import Optional
 
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
-from models import BankTransaction, Enrollment, RejectedMatch, StudentPayment, Transaction
-from utils.student_codes import resolve_enrollment_from_code
+from models import BankTransaction, Enrollment, FamilyMember, RejectedMatch, StudentPayment, Transaction
+from utils.student_codes import resolve_code
 
 # Days a bank value date may sit either side of the date staff typed in.
 _WINDOW = timedelta(days=7)
@@ -26,6 +26,16 @@ def bank_confirmed_ids(db: Session):
     return db.query(BankTransaction.matched_transaction_id).filter(BankTransaction.matched_transaction_id.isnot(None))
 
 
+def _payers(db: Session, student_id: int, family: bool) -> set[int]:
+    """Whose money it could be: the student, and for family money their relatives too."""
+    ids = {student_id}
+    if family:
+        family_id = db.query(FamilyMember.family_id).filter(FamilyMember.student_id == student_id).scalar()
+        if family_id:
+            ids |= {r[0] for r in db.query(FamilyMember.student_id).filter(FamilyMember.family_id == family_id)}
+    return ids
+
+
 def flag_if_hand_recorded(db: Session, tx: Transaction) -> bool:
     """If bank transaction `tx` looks like money already recorded by hand, puts
     the pair in the Duplicates queue for a person to decide. Does not commit."""
@@ -40,12 +50,14 @@ def flag_if_hand_recorded(db: Session, tx: Transaction) -> bool:
         Transaction.id.notin_(bank_confirmed_ids(db)),
     )
     # a payment code in the narration says whose money it is
-    enrollment = resolve_enrollment_from_code(db, tx.description)
-    if enrollment:
+    found, named_family = resolve_code(db, tx.description)
+    if found:
+        relatives = _payers(db, found.student_id, True)
         # by student, not term: payers reuse last term's code
-        query = query.join(Enrollment, Enrollment.id == StudentPayment.enrollment_id).filter(
-            Enrollment.student_id == enrollment.student_id,
-        )
+        query = query.join(Enrollment, Enrollment.id == StudentPayment.enrollment_id).filter(or_(
+            Enrollment.student_id.in_(relatives if named_family else {found.student_id}),
+            and_(StudentPayment.family_id.isnot(None), Enrollment.student_id.in_(relatives)),
+        ))
     claimed = {r[0] for r in db.query(Transaction.duplicate_of_id).filter(Transaction.duplicate_of_id.isnot(None))}
     twin = next((t for t in query.order_by(Transaction.id) if t.id not in claimed), None)
     if not twin:
@@ -57,22 +69,28 @@ def flag_if_hand_recorded(db: Session, tx: Transaction) -> bool:
     return True
 
 
-def belongs_to_other(db: Session, tx: Transaction, enrollment: Enrollment) -> bool:
-    """True when `tx` is recorded for, or names, a different student."""
+def belongs_to_other(db: Session, tx: Transaction, enrollment: Enrollment, family: bool = False) -> bool:
+    """True when `tx` is recorded for, or names, a different payer. `family`:
+    the money in hand is the whole family's."""
     owner = (
-        db.query(Enrollment.student_id)
+        db.query(Enrollment.student_id, StudentPayment.family_id)
         .join(StudentPayment, StudentPayment.enrollment_id == Enrollment.id)
         .filter(StudentPayment.transaction_id == tx.id)
-        .scalar()
+        .first()
     )
-    if owner is None:
-        named = resolve_enrollment_from_code(db, tx.description)
+    if owner:
+        student_id, family = owner[0], family or bool(owner[1])
+    else:
+        named, named_family = resolve_code(db, tx.description)
         # a match someone undid says the code in the narration was wrong
-        owner = named.student_id if named and not db.get(RejectedMatch, (tx.id, named.id)) else None
-    return owner is not None and owner != enrollment.student_id
+        if not named or db.get(RejectedMatch, (tx.id, named.id)):
+            return False
+        student_id, family = named.student_id, family or bool(named_family)
+    return student_id not in _payers(db, enrollment.student_id, family)
 
 
-def unassigned_bank_payments(db: Session, enrollment: Enrollment, amount: float, on) -> list[Transaction]:
+def unassigned_bank_payments(db: Session, enrollment: Enrollment, amount: float, on,
+                             family: bool = False) -> list[Transaction]:
     """Bank money of this amount, around this date, that no student has yet and
     that could be what is about to be typed in."""
     linked = db.query(StudentPayment.transaction_id)
@@ -82,24 +100,25 @@ def unassigned_bank_payments(db: Session, enrollment: Enrollment, amount: float,
         or_(Transaction.bank.isnot(None), Transaction.id.in_(bank_confirmed_ids(db))),
         or_(Transaction.duplicate_of_id.is_(None), Transaction.duplicate_reviewed.is_(True)),
     ).order_by(Transaction.date, Transaction.id)
-    return [tx for tx in candidates if not belongs_to_other(db, tx, enrollment)]
+    return [tx for tx in candidates if not belongs_to_other(db, tx, enrollment, family)]
 
 
-def already_banked(db: Session, enrollment: Enrollment, amount: float, on) -> Optional[Transaction]:
-    """The unlinked bank credit, carrying this student's payment code, that
-    already covers the money about to be typed in."""
+def already_banked(db: Session, enrollment: Enrollment, amount: float, on,
+                   family: bool = False) -> Optional[Transaction]:
+    """The unlinked bank credit, carrying this payer's code, that already covers
+    the money about to be typed in."""
     linked = db.query(StudentPayment.transaction_id)
-    # a match someone undid for this student is not their money
+    # a match someone undid for this student or a relative is not their money
     rejected = (
         db.query(RejectedMatch.transaction_id)
         .join(Enrollment, Enrollment.id == RejectedMatch.enrollment_id)
-        .filter(Enrollment.student_id == enrollment.student_id)
+        .filter(Enrollment.student_id.in_(_payers(db, enrollment.student_id, True)))
     )
     candidates = _same_money(db.query(Transaction), amount, on).filter(
         Transaction.id.notin_(linked), Transaction.id.notin_(rejected),
     )
     for tx in candidates:
-        found = resolve_enrollment_from_code(db, tx.description)
-        if found and found.student_id == enrollment.student_id:
+        found, named_family = resolve_code(db, tx.description)
+        if found and found.student_id in _payers(db, enrollment.student_id, family or bool(named_family)):
             return tx
     return None

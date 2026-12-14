@@ -10,7 +10,7 @@ vi.mock('../api/client', () => ({
   listEnrollmentsForTerm: vi.fn(async () => []),
   listCharges: vi.fn(async () => [{
     id: 1, name: 'School Fee', amount: 100, payment_type: 'school_fee', term_id: 1,
-    class_code: 'PS', student_id: null, target_name: 'Pre-School', student_count: 2, collected: 0,
+    class_code: 'PS', student_id: null, target_name: 'Pre-School', student_count: 2, collected: 0, expected: 200, removable: true,
   }]),
   listPaymentTypes: vi.fn(async () => [
     { id: 9, key: 'school_fee', label: 'Termly Fees', is_active: true, used_names: ['School Fee'] },

@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import Charge, Class, Staff, Term
+from models import Charge, Class, Family, Staff, Term
 from routers.charges import add_charge, NewCharge, delete_unpaid
 from utils.audit import AuditLogger
 from utils.auth import require_permission
@@ -103,6 +103,8 @@ def _apply_charges(db: Session, klass: Class, body: ClassUpdate) -> None:
 
 @router.post("/", response_model=ClassOut, status_code=201)
 def create_class(body: ClassIn, db: Session = Depends(get_db)):
+    if db.query(Family).filter(Family.prefix == body.code).first():
+        raise HTTPException(400, f"'{body.code}' is used in a family's payment code. Choose another code.")
     klass = Class(code=body.code, name=body.name, is_active=body.is_active)
     _set_teacher(db, klass, body.teacher_id)
     db.add(klass)

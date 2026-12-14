@@ -541,6 +541,10 @@ class Enrollment(Base):
     term_id: Mapped[int] = mapped_column(Integer, ForeignKey("terms.id", ondelete="CASCADE"))
     class_code: Mapped[str] = mapped_column(String(5))
     serial_number: Mapped[int] = mapped_column(Integer)
+    # discount for this term: None, or "percent"/"fixed" off the charges listed (JSON ids)
+    discount_type: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    discount_value: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    discount_charge_ids: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     student: Mapped["Student"] = relationship("Student", back_populates="enrollments")
@@ -563,10 +567,41 @@ class StudentPayment(Base):
     match_method: Mapped[str] = mapped_column(String(20))  # manual (recorded) | linked | exact_code | name_match
     payment_type: Mapped[str] = mapped_column(String(30))  # PaymentType.key
     charge_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("charges.id"), nullable=True)  # which charge this money was recorded against
+    # set when the money is the whole family's; enrollment_id is then just one member's
+    family_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("families.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     enrollment: Mapped["Enrollment"] = relationship("Enrollment", back_populates="payments")
     transaction: Mapped["Transaction"] = relationship("Transaction")
+
+
+class Family(Base):
+    """Students whose parent pays for them together. `prefix` and the id make
+    up the family's payment code, so renaming never changes it."""
+    __tablename__ = "families"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    prefix: Mapped[str] = mapped_column(String(4))
+    guardian_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    guardian_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    members: Mapped[list["FamilyMember"]] = relationship(
+        "FamilyMember", cascade="all, delete-orphan", order_by="FamilyMember.position"
+    )
+
+
+class FamilyMember(Base):
+    """A student's place in a family; `position` is the order they are paid in."""
+    __tablename__ = "family_members"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    family_id: Mapped[int] = mapped_column(Integer, ForeignKey("families.id", ondelete="CASCADE"), index=True)
+    student_id: Mapped[int] = mapped_column(Integer, ForeignKey("students.id", ondelete="CASCADE"), unique=True)
+    position: Mapped[int] = mapped_column(Integer)
+
+    student: Mapped["Student"] = relationship("Student")
 
 
 class RejectedMatch(Base):

@@ -19,7 +19,7 @@ import re
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from models import Enrollment, Term
+from models import Class, Enrollment, Family, Term
 
 _PAYMENT_TYPE_KEYWORDS = {
     "lesson_fee": ("lesson", "lecture"),
@@ -92,23 +92,34 @@ def detect_payment_type(text: str, labels: dict[str, str] | None = None) -> str:
     return "school_fee"
 
 
-def resolve_enrollment_from_code(db: Session, text: str) -> Enrollment | None:
-    """Find the Enrollment a bank description's payment-reference code
-    refers to. The code encodes academic_year + term_number + class_code +
-    serial_number, which together uniquely identify one Enrollment."""
+def resolve_code(db: Session, text: str) -> tuple[Enrollment | None, int | None]:
+    """(enrollment, family_id) a bank description's payment code refers to. The
+    code encodes academic_year + term_number + class_code + serial_number. A
+    family's code has its letters where the class goes; its enrollment is the
+    first member enrolled that term, and family_id is set."""
     parsed = parse_payment_reference(text)
     if not parsed:
-        return None
+        return None, None
     class_code, academic_year, term_number, serial_number = parsed
-
-    return (
-        db.query(Enrollment)
-        .join(Term, Enrollment.term_id == Term.id)
-        .filter(
-            Term.academic_year == academic_year,
-            Term.term_number == term_number,
-            Enrollment.class_code == class_code,
-            Enrollment.serial_number == serial_number,
-        )
-        .first()
+    terms = db.query(Enrollment).join(Term, Enrollment.term_id == Term.id).filter(
+        Term.academic_year == academic_year, Term.term_number == term_number,
     )
+    if db.query(Class).filter(Class.code == class_code).first():
+        return terms.filter(
+            Enrollment.class_code == class_code, Enrollment.serial_number == serial_number,
+        ).first(), None
+    family = db.query(Family).filter(Family.id == serial_number, Family.prefix == class_code).first()
+    if not family:
+        # enrollments can outlive their class record
+        return terms.filter(
+            Enrollment.class_code == class_code, Enrollment.serial_number == serial_number,
+        ).first(), None
+    for member in family.members:
+        enrollment = terms.filter(Enrollment.student_id == member.student_id).first()
+        if enrollment:
+            return enrollment, family.id
+    return None, None
+
+
+def resolve_enrollment_from_code(db: Session, text: str) -> Enrollment | None:
+    return resolve_code(db, text)[0]

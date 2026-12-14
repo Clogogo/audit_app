@@ -76,7 +76,7 @@ export function Payments() {
     (filter === 'all' || (filter === 'class' ? c.class_code : c.student_id)) &&
     `${c.name} ${c.target_name}`.toLowerCase().includes(search.toLowerCase()),
   );
-  const expected = charges.reduce((sum, c) => sum + c.amount * c.student_count, 0);
+  const expected = charges.reduce((sum, c) => sum + c.expected, 0);
   const collected = charges.reduce((sum, c) => sum + c.collected, 0);
 
   return (
@@ -131,7 +131,7 @@ export function Payments() {
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {shown.map((c) => {
-            const total = c.amount * c.student_count;
+            const total = c.expected;
             const Icon = c.class_code ? GraduationCap : User;
             const type = types.find((t) => t.key === c.payment_type);
             return (
