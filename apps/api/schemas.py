@@ -149,6 +149,7 @@ class TransactionOut(BaseModel):
     duplicate_of_id: Optional[int] = None
     duplicate_reviewed: bool = False
     duplicate_confidence: Optional[float] = None
+    student_name: Optional[str] = None  # filled in by the Duplicates queue only
 
     model_config = {"from_attributes": True}
 

@@ -24,6 +24,11 @@ import { StaffLoans } from '../pages/StaffLoans';
 import { AdvancePayments } from '../pages/AdvancePayments';
 import { TeacherBonuses } from '../pages/TeacherBonuses';
 import { StaffDirectory } from '../pages/StaffDirectory';
+import { ClassDetail } from '../pages/ClassDetail';
+import { Classes } from '../pages/Classes';
+import { Families } from '../pages/Families';
+import { FamilyDetail } from '../pages/FamilyDetail';
+import { Payments } from '../pages/Payments';
 import { Payroll } from '../pages/Payroll';
 import { ChartOfAccounts } from '../pages/ChartOfAccounts';
 import { AccountingReports } from '../pages/AccountingReports';
@@ -79,6 +84,14 @@ export function App() {
                       <Route path="/tax/calendar" element={<PermissionRoute permission="tax"><TaxCalendar /></PermissionRoute>} />
                       <Route path="/tax/school-loans" element={<PermissionRoute permission="tax"><SchoolLoans /></PermissionRoute>} />
                       <Route path="/staff/directory" element={<PermissionRoute permission="staff"><StaffDirectory /></PermissionRoute>} />
+                      <Route path="/students" element={<Navigate to="/enrollment/classes" replace />} />
+                      <Route path="/enrollment/students" element={<Navigate to="/enrollment/classes" replace />} />
+                      <Route path="/enrollment/classes" element={<PermissionRoute permission="transactions"><Classes /></PermissionRoute>} />
+                      <Route path="/enrollment/families" element={<PermissionRoute permission="transactions"><Families /></PermissionRoute>} />
+                      <Route path="/enrollment/families/:id" element={<PermissionRoute permission="transactions"><FamilyDetail /></PermissionRoute>} />
+                      <Route path="/enrollment/classes/:code" element={<PermissionRoute permission="transactions"><ClassDetail /></PermissionRoute>} />
+                      <Route path="/enrollment/payments" element={<PermissionRoute permission="transactions"><Payments /></PermissionRoute>} />
+                      <Route path="/enrollment/payment-types" element={<Navigate to="/enrollment/payments" replace />} />
                       <Route path="/staff/loans" element={<PermissionRoute permission="staff"><StaffLoans /></PermissionRoute>} />
                       <Route path="/staff/advances" element={<PermissionRoute permission="staff"><AdvancePayments /></PermissionRoute>} />
                       <Route path="/staff/bonuses" element={<PermissionRoute permission="staff"><TeacherBonuses /></PermissionRoute>} />

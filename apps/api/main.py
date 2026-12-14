@@ -12,7 +12,7 @@ import models  # noqa: ensure all models are registered before create_all
 from utils.rate_limit import limiter
 
 from routers import transactions, bank_statements, bank_accounts, reconciliation, reports, audit_log, llm_bank_statements, duplicates, auth
-from routers import financial_reports, accounting, tax, financial_statements, assets, staff_loans, staff_directory, payroll, payroll_reconciliation, payroll_schedule, terms, school_loans, advance_payments, users, roles, inventory, school_profile, teacher_bonuses
+from routers import financial_reports, accounting, tax, financial_statements, assets, staff_loans, staff_directory, payroll, payroll_reconciliation, payroll_schedule, terms, school_loans, advance_payments, users, roles, inventory, school_profile, teacher_bonuses, students, classes, payment_types, charges, families
 
 if __name__ != "__pytest_main__":
     # Ensure local SQLite DB is initialized when running the app normally.
@@ -90,6 +90,11 @@ app.include_router(roles.router)
 app.include_router(inventory.router)
 app.include_router(school_profile.router)
 app.include_router(teacher_bonuses.router)
+app.include_router(students.router)
+app.include_router(classes.router)
+app.include_router(payment_types.router)
+app.include_router(charges.router)
+app.include_router(families.router)
 
 
 @app.get("/health")

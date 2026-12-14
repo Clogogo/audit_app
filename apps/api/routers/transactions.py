@@ -567,22 +567,28 @@ def batch_update_category(data: _BatchCategoryUpdate, db: Session = Depends(get_
     return {"updated": updated}
 
 
-@router.delete("/{tx_id}")
-def delete_transaction(tx_id: int, db: Session = Depends(get_db)):
-    tx = db.get(Transaction, tx_id)
-    if not tx:
-        raise HTTPException(404, "Transaction not found")
+def remove_transaction(db: Session, tx: Transaction) -> None:
+    """Deletes a transaction and everything that points at it, with an audit
+    entry. Does not commit."""
+    tx_id = tx.id
     old = {c.name: str(getattr(tx, c.name)) for c in Transaction.__table__.columns}
     _log(db, tx_id, "delete", old=old)
 
     # Clear reconciliation links so bank transactions don't keep a dangling reference
-    from models import BankTransaction
+    from models import BankTransaction, RejectedMatch, StudentPayment
+    from utils.audit import AuditLogger, student_payment_values
     db.query(BankTransaction).filter(
         BankTransaction.matched_transaction_id == tx_id
     ).update(
         {"matched_transaction_id": None, "match_status": "unmatched"},
         synchronize_session=False,
     )
+
+    # SQLite doesn't enforce the cascade, so drop the student payment here
+    for payment in db.query(StudentPayment).filter(StudentPayment.transaction_id == tx_id):
+        AuditLogger.log_delete(db, "student_payment", payment.id, student_payment_values(payment))
+        db.delete(payment)
+    db.query(RejectedMatch).filter(RejectedMatch.transaction_id == tx_id).delete()
 
     # Clear duplicate links on transactions that pointed at this one
     db.query(Transaction).filter(
@@ -594,5 +600,13 @@ def delete_transaction(tx_id: int, db: Session = Depends(get_db)):
     )
 
     db.delete(tx)
+
+
+@router.delete("/{tx_id}")
+def delete_transaction(tx_id: int, db: Session = Depends(get_db)):
+    tx = db.get(Transaction, tx_id)
+    if not tx:
+        raise HTTPException(404, "Transaction not found")
+    remove_transaction(db, tx)
     db.commit()
     return {"ok": True}

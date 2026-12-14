@@ -34,6 +34,7 @@ import {
   FileBarChart,
   Gift,
   BookOpen,
+  ClipboardCheck,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useAuth } from '../contexts/AuthContext';
@@ -46,6 +47,12 @@ const topNavItems = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
   { to: '/transactions', icon: ArrowLeftRight, label: 'Transactions' },
   { to: '/financial-reports', icon: BarChart3, label: 'Financial Reports' },
+];
+
+const enrollmentSubItems = [
+  { to: '/enrollment/classes', icon: BookOpen, label: 'Classes' },
+  { to: '/enrollment/families', icon: Users, label: 'Families' },
+  { to: '/enrollment/payments', icon: Wallet, label: 'Payments' },
 ];
 
 const bankingSubItems = [
@@ -116,11 +123,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
   );
   const isAccessActive = ['/school-profile', '/user-management', '/role-management'].includes(location.pathname);
   const isInventoryActive = location.pathname.startsWith('/inventory');
+  const isEnrollmentActive = location.pathname.startsWith('/enrollment');
   const [taxOpen, setTaxOpen] = useState(isTaxActive);
   const [staffOpen, setStaffOpen] = useState(isStaffActive);
   const [bankingOpen, setBankingOpen] = useState(isBankingActive);
   const [accessOpen, setAccessOpen] = useState(isAccessActive);
   const [inventoryOpen, setInventoryOpen] = useState(isInventoryActive);
+  const [enrollmentOpen, setEnrollmentOpen] = useState(isEnrollmentActive);
 
   // Auto-expand sections when on their routes
   useEffect(() => {
@@ -142,6 +151,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (isInventoryActive) setInventoryOpen(true);
   }, [isInventoryActive]);
+
+  useEffect(() => {
+    if (isEnrollmentActive) setEnrollmentOpen(true);
+  }, [isEnrollmentActive]);
 
   const handleLogout = () => {
     logout();
@@ -219,6 +232,51 @@ export function Layout({ children }: { children: React.ReactNode }) {
             {bankingOpen && (
               <div className="ml-4 mt-1 space-y-0.5 border-l border-border/50 pl-3">
                 {bankingSubItems.map(({ to, icon: Icon, label }) => (
+                  <NavLink
+                    key={to}
+                    to={to}
+                    onClick={() => setSidebarOpen(false)}
+                    className={({ isActive }) =>
+                      cn(
+                        'flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium transition-colors',
+                        isActive
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                      )
+                    }
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    {label}
+                  </NavLink>
+                ))}
+              </div>
+            )}
+          </div>
+          )}
+
+          {/* Enrollment section — collapsible parent */}
+          {hasPermission(user, 'transactions') && (
+          <div>
+            <button
+              type="button"
+              onClick={() => setEnrollmentOpen((v) => !v)}
+              className={cn(
+                'w-full flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                isEnrollmentActive
+                  ? 'bg-primary/10 text-primary'
+                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+              )}
+            >
+              <ClipboardCheck className="h-4 w-4 shrink-0" />
+              <span className="flex-1 text-left">Enrollment</span>
+              {enrollmentOpen
+                ? <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
+            </button>
+
+            {enrollmentOpen && (
+              <div className="ml-4 mt-1 space-y-0.5 border-l border-border/50 pl-3">
+                {enrollmentSubItems.map(({ to, icon: Icon, label }) => (
                   <NavLink
                     key={to}
                     to={to}

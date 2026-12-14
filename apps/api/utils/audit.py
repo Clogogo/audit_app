@@ -7,6 +7,14 @@ from sqlalchemy.orm import Session
 from models import AuditLog
 
 
+def student_payment_values(payment) -> dict:
+    return {k: getattr(payment, k) for k in ("enrollment_id", "transaction_id", "match_method", "payment_type", "charge_id", "family_id")}
+
+
+def payment_type_values(payment_type) -> dict:
+    return {k: getattr(payment_type, k) for k in ("key", "label", "is_active")}
+
+
 class AuditLogger:
     """Centralized audit logging utility."""
 

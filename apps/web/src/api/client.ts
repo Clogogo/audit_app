@@ -1,5 +1,6 @@
 import axios, { type AxiosResponse } from 'axios';
 import type {
+  Discount, Family, FamilyIn, FamilyTerm,
   User,
   UserAdminUpdate,
   Role,
@@ -34,6 +35,22 @@ import type {
   TermCreate,
   StaffMember,
   StaffMemberIn,
+  Class,
+  ClassIn,
+  ClassUpdate,
+  PaymentTypeOut,
+  PaymentTypeIn,
+  PaymentTypeUpdate,
+  Charge,
+  ChargeIn,
+  Teacher,
+  Student,
+  StudentIn,
+  Enrollment,
+  EnrollmentIn,
+  EnrollmentForTerm,
+  StudentPayment,
+  RecordPaymentIn,
   StaffLoan,
   StaffLoanIn,
   LoanPayment,
@@ -212,8 +229,8 @@ export const scanDuplicates = () =>
 export const getPendingDuplicates = () =>
   api.get<Transaction[]>('/duplicates/pending').then(unwrap);
 
-export const keepTransaction = (txId: number) =>
-  api.post<{ ok: boolean }>(`/duplicates/${txId}/keep`).then(unwrap);
+export const keepTransaction = (txId: number, duplicateId?: number) =>
+  api.post<{ ok: boolean; kept_id: number }>(`/duplicates/${txId}/keep`, null, { params: { duplicate_id: duplicateId } }).then(unwrap);
 
 export const markNotDuplicate = (txId: number) =>
   api.post<{ ok: boolean }>(`/duplicates/${txId}/mark-not-duplicate`).then(unwrap);
@@ -482,6 +499,74 @@ export const deleteStaffMember = (id: number) =>
 export const getStaffAISummary = () =>
   api.get<TransactionAISummary>('/staff-directory/ai-summary').then(unwrap);
 
+// ── Classes ────────────────────────────────────────────────────────────────
+
+export const listClasses = () =>
+  api.get<Class[]>('/classes/').then(unwrap);
+
+export const listTeachers = () =>
+  api.get<Teacher[]>('/classes/teachers').then(unwrap);
+
+export const createClass = (body: ClassIn) =>
+  api.post<Class>('/classes/', body).then(unwrap);
+
+export const updateClass = (id: number, body: ClassUpdate) =>
+  api.patch<Class>(`/classes/${id}`, body).then(unwrap);
+
+// ── Payment Types ────────────────────────────────────────────────────────────
+
+export const listPaymentTypes = () =>
+  api.get<PaymentTypeOut[]>('/payment-types/').then(unwrap);
+
+export const createPaymentType = (body: PaymentTypeIn) =>
+  api.post<PaymentTypeOut>('/payment-types/', body).then(unwrap);
+
+export const updatePaymentType = (id: number, body: PaymentTypeUpdate) =>
+  api.patch<PaymentTypeOut>(`/payment-types/${id}`, body).then(unwrap);
+
+// ── Charges ("payments" owed by a class or a student) ────────────────────────
+
+export const listCharges = (termId: number) =>
+  api.get<Charge[]>('/charges/', { params: { term_id: termId } }).then(unwrap);
+
+export const createCharge = (body: ChargeIn) =>
+  api.post<Charge>('/charges/', body).then(unwrap);
+
+export const updateCharge = (id: number, body: { name: string; amount: number }) =>
+  api.patch<Charge>(`/charges/${id}`, body).then(unwrap);
+
+export const deleteCharge = (id: number) =>
+  api.delete(`/charges/${id}`);
+
+// ── Students ───────────────────────────────────────────────────────────────
+
+export const listStudents = () =>
+  api.get<Student[]>('/students/').then(unwrap);
+
+export const createStudent = (body: StudentIn, idempotencyKey: string) =>
+  api.post<Student>('/students/', body, { headers: { 'Idempotency-Key': idempotencyKey } }).then(unwrap);
+
+export const updateStudent = (id: number, body: StudentIn) =>
+  api.patch<Student>(`/students/${id}`, body).then(unwrap);
+
+export const createEnrollment = (studentId: number, body: EnrollmentIn) =>
+  api.post<Enrollment>(`/students/${studentId}/enrollments`, body).then(unwrap);
+
+export const listEnrollmentsForTerm = (termId: number) =>
+  api.get<EnrollmentForTerm[]>('/students/enrollments', { params: { term_id: termId } }).then(unwrap);
+
+export const recordStudentPayment = (studentId: number, body: RecordPaymentIn, idempotencyKey: string) =>
+  api.post<StudentPayment>(`/students/${studentId}/payments/record`, body, { headers: { 'Idempotency-Key': idempotencyKey } }).then(unwrap);
+
+export const linkStudentPayment = (studentId: number, body: { enrollment_id: number; transaction_id: number; charge_id: number }) =>
+  api.post<StudentPayment>(`/students/${studentId}/payments`, body).then(unwrap);
+
+export const undoStudentPayment = (paymentId: number) =>
+  api.delete(`/students/payments/${paymentId}`);
+
+export const autoMatchStudentPayments = () =>
+  api.post<{ matched: number; checked: number; held_for_review: number }>('/students/auto-match').then(unwrap);
+
 // ── Staff Loans ───────────────────────────────────────────────────────────────
 
 export const listStaffLoans = () =>
@@ -726,3 +811,23 @@ export const getLedger = (account: string, startDate: string, endDate: string) =
 // Financial Reports hub
 export const getFinancialReport = (slug: string, params: { as_at?: string; start_date?: string }) =>
   api.get<FinancialReport>(`/financial-reports/${slug}`, { params }).then(unwrap);
+
+export const setStudentDiscount = (enrollmentId: number, discount: Discount | null) =>
+  api.put(`/students/enrollments/${enrollmentId}/discount`, { discount }).then(unwrap);
+
+export const listFamilies = () => api.get<Family[]>('/families/').then(unwrap);
+
+export const listFamiliesForTerm = (termId: number) => api.get<FamilyTerm[]>(`/families/term/${termId}`).then(unwrap);
+
+export const createFamily = (body: FamilyIn) => api.post<Family>('/families/', body).then(unwrap);
+
+export const updateFamily = (id: number, body: FamilyIn) => api.patch<Family>(`/families/${id}`, body).then(unwrap);
+
+export const deleteFamily = (id: number) => api.delete(`/families/${id}`).then(unwrap);
+
+export const recordFamilyPayment = (
+  id: number, body: { term_id: number; amount: number; date: string; description?: string; is_new_money: boolean }, idempotencyKey: string,
+) => api.post<StudentPayment>(`/families/${id}/payments/record`, body, { headers: { 'Idempotency-Key': idempotencyKey } }).then(unwrap);
+
+export const linkFamilyPayment = (id: number, body: { term_id: number; transaction_id: number }) =>
+  api.post<StudentPayment>(`/families/${id}/payments`, body).then(unwrap);

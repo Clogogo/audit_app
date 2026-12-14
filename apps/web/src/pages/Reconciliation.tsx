@@ -13,6 +13,7 @@ import { Badge } from '../components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { formatCurrency, formatDate } from '../lib/utils';
 import { HelpTooltip } from '../components/HelpTooltip';
+import { ErrorNote, apiError } from '../components/enrollment/shared';
 
 interface DuplicatePair {
   transaction: Transaction;
@@ -23,6 +24,8 @@ export function Reconciliation() {
   const [pairs, setPairs] = useState<DuplicatePair[]>([]);
   const [scanning, setScanning] = useState(false);
   const [resolving, setResolving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [stats, setStats] = useState<{ total_duplicates: number; pending: number; reviewed: number } | null>(null);
 
   const loadDuplicates = async () => {
@@ -60,11 +63,18 @@ export function Reconciliation() {
     }
   };
 
-  const handleKeep = async (txId: number) => {
+  const handleKeep = async (txId: number, otherId?: number) => {
     setResolving(true);
+    setError(null);
+    setNotice(null);
     try {
-      await keepTransaction(txId);
+      const { kept_id } = await keepTransaction(txId, otherId);
+      if (kept_id !== txId) {
+        setNotice('The bank statement record was kept instead, so that re-importing the statement recognises it. Any student payment moved to it.');
+      }
       await loadDuplicates();
+    } catch (err) {
+      setError(apiError(err, 'Could not resolve this duplicate.'));
     } finally {
       setResolving(false);
     }
@@ -102,6 +112,9 @@ export function Reconciliation() {
           {scanning ? 'Re-scanning...' : 'Re-scan All'}
         </Button>
       </div>
+
+      <ErrorNote>{error}</ErrorNote>
+      {notice && <p role="status" className="mb-4 text-sm text-muted-foreground">{notice}</p>}
 
       {/* Stats */}
       {stats && (
@@ -204,7 +217,7 @@ export function Reconciliation() {
                   <div className="flex items-center justify-between mb-4">
                     <h4 className="font-semibold text-lg">Transaction 1</h4>
                     <Button
-                      onClick={() => handleKeep(pair.transaction.id)}
+                      onClick={() => handleKeep(pair.transaction.id, pair.duplicate?.id)}
                       disabled={resolving}
                       variant="default"
                       size="sm"
@@ -241,6 +254,12 @@ export function Reconciliation() {
                         {pair.transaction.description}
                       </p>
                     </div>
+                    {pair.transaction.student_name && (
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Student:</span>
+                        <span className="font-medium">{pair.transaction.student_name}</span>
+                      </div>
+                    )}
                     {pair.transaction.vendor && (
                       <div className="flex justify-between">
                         <span className="text-muted-foreground">Vendor:</span>
@@ -266,7 +285,7 @@ export function Reconciliation() {
                     <div className="flex items-center justify-between mb-4">
                       <h4 className="font-semibold text-lg">Transaction 2</h4>
                       <Button
-                        onClick={() => handleKeep(pair.duplicate!.id)}
+                        onClick={() => handleKeep(pair.duplicate!.id, pair.transaction.id)}
                         disabled={resolving}
                         variant="default"
                         size="sm"
@@ -303,6 +322,12 @@ export function Reconciliation() {
                           {pair.duplicate.description}
                         </p>
                       </div>
+                      {pair.duplicate.student_name && (
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">Student:</span>
+                          <span className="font-medium">{pair.duplicate.student_name}</span>
+                        </div>
+                      )}
                       {pair.duplicate.vendor && (
                         <div className="flex justify-between">
                           <span className="text-muted-foreground">Vendor:</span>
