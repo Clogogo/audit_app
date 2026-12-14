@@ -84,3 +84,11 @@ restore-production.sh
 deploy-production.sh
 *.xlsx
 
+
+# graphify / strix outputs
+graphify-out/
+strix_runs/
+.vercel
+docs/mcp-server-plan.md
+AGENTS.md
+
