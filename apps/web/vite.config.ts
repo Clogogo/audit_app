@@ -30,6 +30,8 @@ export default defineConfig(({ mode }) => ({
     outDir: '../../dist/apps/web',
     emptyOutDir: true,
     reportCompressedSize: true,
+    // Vite 5's default; Vite 7's would drop Safari < 16 and Chrome < 107
+    target: ['es2020', 'chrome87', 'safari14', 'firefox78', 'edge88'],
     commonjsOptions: {
       transformMixedEsModules: true,
     },
