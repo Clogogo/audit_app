@@ -3,11 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import {
   CheckCircle, AlertCircle, AlertTriangle, ShieldCheck,
   Trash2, Save, GitMerge, FileSpreadsheet, ScanLine, Upload as UploadIcon, X,
+  GraduationCap,
 } from 'lucide-react';
 import { HelpTooltip } from '../components/HelpTooltip';
 import {
   getBankAccounts, uploadBankStatement, getBankTransactions,
-  importStatementTransactions, validateBankStatement,
+  importStatementTransactions, validateBankStatement, autoMatchStudentPayments,
 } from '../api/client';
 import type {
   BankAccount, BankStatement, StatementImportItem, StatementImportResult,
@@ -88,6 +89,8 @@ export function Upload() {
   const [bankAccounts, setBankAccounts]       = useState<BankAccount[]>([]);
   const [selectedBank, setSelectedBank]       = useState('');
   const [importResult, setImportResult]       = useState<StatementImportResult | null>(null);
+  const [autoMatching, setAutoMatching]       = useState(false);
+  const [autoMatchResult, setAutoMatchResult] = useState<{ matched: number; checked: number; held_for_review: number } | null>(null);
   const [resolutionMode, setResolutionMode]   = useState<'manual' | 'auto'>('manual');
   const [validationReport, setValidationReport] = useState<ValidationReport | null>(null);
   const [validating, setValidating]           = useState(false);
@@ -183,6 +186,17 @@ export function Upload() {
 
   // ── Save ─────────────────────────────────────────────────────────────────
 
+  const handleAutoMatchStudents = async () => {
+    setAutoMatching(true);
+    try {
+      setAutoMatchResult(await autoMatchStudentPayments());
+    } catch {
+      alert('Failed to auto-match student payments. Please try again.');
+    } finally {
+      setAutoMatching(false);
+    }
+  };
+
   const handleSave = async () => {
     const selected = rows.filter((r) => r._selected && !r._matched);
     if (!selected.length) { alert('Select at least one row to save.'); return; }
@@ -222,6 +236,7 @@ export function Upload() {
     setImportResult(null);
     setValidationReport(null);
     setValidating(false);
+    setAutoMatchResult(null);
   };
 
   // ── Derived ──────────────────────────────────────────────────────────────
@@ -268,17 +283,36 @@ export function Upload() {
                     <p className="text-xs text-primary/80 font-medium mt-0.5">Duplicate{importResult.duplicates_resolved !== 1 ? 's' : ''} Auto-Resolved</p>
                   </div>
                 )}
+                {autoMatchResult && autoMatchResult.matched > 0 && (
+                  <div className="rounded-xl bg-blue-50 border border-blue-200 dark:bg-blue-950/20 dark:border-blue-900/50 px-4 py-3 text-center">
+                    <p className="text-2xl font-bold text-blue-700 dark:text-blue-300">{autoMatchResult.matched}</p>
+                    <p className="text-xs text-blue-600 dark:text-blue-400 font-medium mt-0.5">Student Payment{autoMatchResult.matched !== 1 ? 's' : ''} Matched</p>
+                  </div>
+                )}
               </div>
             ) : (
               <p className="text-muted-foreground mt-2">Your transactions have been saved successfully.</p>
             )}
           </div>
 
+          {autoMatchResult && (
+            <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
+              {autoMatchResult.held_for_review > 0 &&
+                `${autoMatchResult.held_for_review} may already have been recorded by hand: check Duplicates before matching. `}
+              {autoMatchResult.matched > 0
+                ? `Matched ${autoMatchResult.matched} of ${autoMatchResult.checked} unmatched income transaction${autoMatchResult.checked !== 1 ? 's' : ''} to a student.`
+                : `No student payment codes found among ${autoMatchResult.checked} unmatched income transaction${autoMatchResult.checked !== 1 ? 's' : ''}.`}
+            </p>
+          )}
+
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             <Button onClick={() => navigate('/transactions')} className="gap-2">
               View Transactions
             </Button>
-            {importResult && importResult.duplicates_flagged > 0 && (
+            <Button variant="outline" onClick={handleAutoMatchStudents} disabled={autoMatching} className="gap-2">
+              <GraduationCap className="h-4 w-4" aria-hidden="true" /> {autoMatching ? 'Matching…' : 'Auto-Match Students'}
+            </Button>
+            {((importResult?.duplicates_flagged ?? 0) > 0 || (autoMatchResult?.held_for_review ?? 0) > 0) && (
               <Button variant="outline" onClick={() => navigate('/reconciliation')} className="gap-2">
                 <GitMerge className="h-4 w-4" /> Review Duplicates
               </Button>

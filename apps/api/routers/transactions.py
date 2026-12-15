@@ -16,6 +16,8 @@ from models import Transaction, AuditLog, BankAccount, Staff, PayrollEntry, Term
 from pydantic import BaseModel as _BaseModel
 from schemas import TransactionCreate, TransactionOut, TransactionPage, TransactionUpdate, TransactionSummary, TransactionAISummary, MonthlySummary
 from routers.bank_statements import _transfer_is_income, _is_intra_account_transfer
+from utils.account_suggestions import NON_TRADING
+
 
 
 class _BatchCategoryUpdate(_BaseModel):
@@ -102,21 +104,35 @@ def get_summary(
     if vendor:
         base_conds.append(Transaction.vendor.ilike(f"%{vendor}%"))
 
+    # Money moved between the school's own accounts, or held for someone else (NON_TRADING categories), is neither
+    # income nor expense: it is left out of every total and chart below. It still moves the headline balance (see
+    # internal_net), so that balance keeps reconciling with Bank Account Reports' book balance.
+    shown_conds = [*base_conds, Transaction.category.notin_(list(NON_TRADING))]
+
     # Total income / expense via SQL SUM — no full ORM load
     income_total: float = db.execute(
         sa_select(func.coalesce(func.sum(Transaction.amount), 0.0))
-        .where(Transaction.type == "income", *base_conds)
+        .where(Transaction.type == "income", *shown_conds)
     ).scalar() or 0.0
 
     expense_total: float = db.execute(
         sa_select(func.coalesce(func.sum(Transaction.amount), 0.0))
-        .where(Transaction.type == "expense", *base_conds)
+        .where(Transaction.type == "expense", *shown_conds)
     ).scalar() or 0.0
+
+    internal_net: float = sum(
+        (total if tx_type == "income" else -total)
+        for tx_type, total in db.execute(
+            sa_select(Transaction.type, func.sum(Transaction.amount))
+            .where(Transaction.type.in_(["income", "expense"]), Transaction.category.in_(list(NON_TRADING)), *base_conds)
+            .group_by(Transaction.type)
+        ).all()
+    )
 
     # Category breakdowns via GROUP BY (transfers handled separately below)
     cat_rows = db.execute(
         sa_select(Transaction.type, Transaction.category, func.sum(Transaction.amount).label("total"))
-        .where(Transaction.type != "transfer", *base_conds)
+        .where(Transaction.type != "transfer", *shown_conds)
         .group_by(Transaction.type, Transaction.category)
     ).all()
 
@@ -141,7 +157,7 @@ def get_summary(
             Transaction.type,
             func.sum(Transaction.amount).label("total"),
         )
-        .where(Transaction.type != "transfer", *base_conds)
+        .where(Transaction.type != "transfer", *shown_conds)
         .group_by("yr", "mo", Transaction.type)
         .order_by("yr", "mo")
     ).all()
@@ -169,6 +185,9 @@ def get_summary(
     for t in transfers:
         if not t.bank_account or _is_intra_account_transfer(t):
             continue
+        if t.category in NON_TRADING:
+            internal_net += t.amount if _transfer_is_income(t, t.bank_account.bank_name, db) else -t.amount
+            continue
         ym = t.date.strftime("%Y-%m")
         if ym not in monthly_map:
             monthly_map[ym] = {"month": t.date.strftime("%b %Y"), "income": 0.0, "expenses": 0.0}
@@ -195,7 +214,7 @@ def get_summary(
     return TransactionSummary(
         total_income=income_total,
         total_expenses=expense_total,
-        balance=total_opening_balance + income_total - expense_total,
+        balance=total_opening_balance + income_total - expense_total + internal_net,
         by_category=dict(by_category),
         expense_by_category=dict(expense_by_category),
         income_by_category=dict(income_by_category),
@@ -548,22 +567,28 @@ def batch_update_category(data: _BatchCategoryUpdate, db: Session = Depends(get_
     return {"updated": updated}
 
 
-@router.delete("/{tx_id}")
-def delete_transaction(tx_id: int, db: Session = Depends(get_db)):
-    tx = db.get(Transaction, tx_id)
-    if not tx:
-        raise HTTPException(404, "Transaction not found")
+def remove_transaction(db: Session, tx: Transaction) -> None:
+    """Deletes a transaction and everything that points at it, with an audit
+    entry. Does not commit."""
+    tx_id = tx.id
     old = {c.name: str(getattr(tx, c.name)) for c in Transaction.__table__.columns}
     _log(db, tx_id, "delete", old=old)
 
     # Clear reconciliation links so bank transactions don't keep a dangling reference
-    from models import BankTransaction
+    from models import BankTransaction, RejectedMatch, StudentPayment
+    from utils.audit import AuditLogger, student_payment_values
     db.query(BankTransaction).filter(
         BankTransaction.matched_transaction_id == tx_id
     ).update(
         {"matched_transaction_id": None, "match_status": "unmatched"},
         synchronize_session=False,
     )
+
+    # SQLite doesn't enforce the cascade, so drop the student payment here
+    for payment in db.query(StudentPayment).filter(StudentPayment.transaction_id == tx_id):
+        AuditLogger.log_delete(db, "student_payment", payment.id, student_payment_values(payment))
+        db.delete(payment)
+    db.query(RejectedMatch).filter(RejectedMatch.transaction_id == tx_id).delete()
 
     # Clear duplicate links on transactions that pointed at this one
     db.query(Transaction).filter(
@@ -575,5 +600,13 @@ def delete_transaction(tx_id: int, db: Session = Depends(get_db)):
     )
 
     db.delete(tx)
+
+
+@router.delete("/{tx_id}")
+def delete_transaction(tx_id: int, db: Session = Depends(get_db)):
+    tx = db.get(Transaction, tx_id)
+    if not tx:
+        raise HTTPException(404, "Transaction not found")
+    remove_transaction(db, tx)
     db.commit()
     return {"ok": True}

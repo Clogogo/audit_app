@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calculator,
   ChevronLeft,
@@ -9,17 +9,25 @@ import {
   Loader2,
   Pencil,
 } from 'lucide-react';
-import { computePayroll, processPayroll, resetPayroll } from '../api/client';
-import type { PayrollEntryOut, PayrollLine, PayrollLineIn } from '../api/types';
+import { addOtherDeduction, computePayroll, createStaffMember, getBonusTypes, getNextPayrollMonth, getSavedReconciliation, getTerms, listStaffMembers, processPayroll, resetPayroll, updateStaffMember } from '../api/client';
+import type { BonusType, PayrollEntryOut, PayrollLine, PayrollLineIn, PayrollProcessIssue, PayrollReconcileResult, StaffMember, StaffMemberIn, Term } from '../api/types';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
-import { TransactionPickerModal } from '../components/TransactionPickerModal';
+import { BonusFormModal } from '../components/BonusFormModal';
+import { ReconcileResults } from '../components/payroll/ReconcileResults';
+import { ScheduleCells } from '../components/payroll/ScheduleCells';
+import { SchedulePanel } from '../components/payroll/SchedulePanel';
+import { checkRow, isBlocking, isNoted, scheduleLinesFor } from '../components/payroll/scheduleCheck';
+import type { RowCheck } from '../components/payroll/scheduleCheck';
 import { formatCurrency } from '../lib/utils';
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
+
+const staffNameKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  .split(/\s+/).filter((word) => word && !['mr', 'mrs', 'ms', 'miss', 'dr', 'prof'].includes(word)).sort().join(' ');
 
 function NumCell({
   value, onChange, disabled,
@@ -56,20 +64,22 @@ export function Payroll() {
   const [resetting, setResetting] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [missingTx, setMissingTx] = useState<string[]>([]);
+  const [processIssues, setProcessIssues] = useState<PayrollProcessIssue[]>([]);
+  // The month's payroll schedule reconciled with the bank payments; processing is validated against it
+  const [reconcile, setReconcile] = useState<PayrollReconcileResult | null>(null);
+  // The page opens on the latest month whose payroll is not fully processed; nothing loads until that is known
+  const [startResolved, setStartResolved] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
-  // Notices about real paid amounts (excess folded into bonus / underpayment)
+  // Notices about real paid amounts that differ from the computed net
   // — survives the post-process reload, cleared when the month changes.
   const [payNotices, setPayNotices] = useState<string[]>([]);
 
-  // Per-row overrides for gross, bonus, and other_deductions
-  const [overrides, setOverrides] = useState<Record<number, { gross: number; bonus: number; other: number }>>({});
+  // Per-row overrides for gross and other_deductions (bonuses are added through the Bonuses form, not typed here)
+  const [overrides, setOverrides] = useState<Record<number, { gross: number; other: number }>>({});
+  // The shared Bonuses form, opened for one staff member of this month
+  const [bonusForm, setBonusForm] = useState<{ staffId: number; amount?: number; staff: StaffMember[]; types: BonusType[]; terms: Term[] } | null>(null);
   // Per-row skip flag — skipped rows are excluded from totals and from processing
   const [skipped, setSkipped] = useState<Record<number, boolean>>({});
-  // Manual transaction link for a missing staff member, staged until the next submit
-  const [manualLink, setManualLink] = useState<Record<number, { transactionId: number; vendor: string }>>({});
-  // Staff full_name currently showing the transaction picker, if any
-  const [linkingFor, setLinkingFor] = useState<string | null>(null);
 
   // One key per "processing intent" — set whenever load() runs (mount,
   // month change, post-reset, post-success), so a failed submit's retry
@@ -81,7 +91,7 @@ export function Payroll() {
   const load = (preserveEdits = false) => {
     setLoading(true);
     setError(null);
-    setMissingTx([]);
+    setProcessIssues([]);
     setSuccess(null);
     setProcessIdempotencyKey(crypto.randomUUID());
     computePayroll(year, month)
@@ -89,8 +99,8 @@ export function Payroll() {
         setLines(data);
         if (!preserveEdits) {
           // Fresh month load — initialise overrides from server values
-          const init: Record<number, { gross: number; bonus: number; other: number }> = {};
-          data.forEach((l) => { init[l.staff_id] = { gross: l.gross_salary, bonus: l.bonus, other: l.other_deductions }; });
+          const init: Record<number, { gross: number; other: number }> = {};
+          data.forEach((l) => { init[l.staff_id] = { gross: l.gross_salary, other: l.other_deductions }; });
           setOverrides(init);
         } else {
           // After reset — keep existing overrides; only fill in any new staff
@@ -98,7 +108,7 @@ export function Payroll() {
             const updated = { ...prev };
             data.forEach((l) => {
               if (!updated[l.staff_id]) {
-                updated[l.staff_id] = { gross: l.gross_salary, bonus: l.bonus, other: l.other_deductions };
+                updated[l.staff_id] = { gross: l.gross_salary, other: l.other_deductions };
               }
             });
             return updated;
@@ -110,31 +120,50 @@ export function Payroll() {
   };
 
   useEffect(() => {
+    getNextPayrollMonth()
+      .then(({ year: y, month: m }) => { setYear(y); setMonth(m); })
+      .catch(() => undefined) // fall back to the current month
+      .finally(() => setStartResolved(true));
+  }, []);
+
+  useEffect(() => {
+    if (!startResolved) return;
     const stored = localStorage.getItem(`payroll_skip_${year}_${month}`);
     setSkipped(stored ? (JSON.parse(stored) as Record<number, boolean>) : {});
     setPayNotices([]);
+    setReconcile(null);
     load();
-  }, [year, month]);
+    // reopen the schedule saved for this month, compared with the bank and directory as they are now
+    let current = true;
+    getSavedReconciliation(year, month).then((r) => { if (current) setReconcile(r); }).catch(() => undefined);
+    return () => { current = false; };
+  }, [year, month, startResolved]);
 
-  // Notify how each entry's real bank amount compared to the computed net:
-  // excess payments were captured into Bonus; underpayments are flagged only.
-  const buildPayNotices = (entries: PayrollEntryOut[]) => {
-    const notices: string[] = [];
-    for (const e of entries) {
-      const excess = e.bonus_excess ?? 0;
-      if (excess > 0.009) {
-        notices.push(
-          `${e.full_name}: bank paid ${formatCurrency(e.paid_amount ?? 0)} — ` +
-          `${formatCurrency(excess)} above the computed net was added to Bonus.`
-        );
-      } else if (e.paid_amount != null && e.paid_amount < e.net_salary - 0.009) {
-        notices.push(
-          `${e.full_name}: bank paid ${formatCurrency(e.paid_amount)}, which is ` +
-          `${formatCurrency(e.net_salary - e.paid_amount)} less than the computed net of ${formatCurrency(e.net_salary)}.`
-        );
-      }
+  const refreshReconcile = () => getSavedReconciliation(year, month).then(setReconcile).catch(() => undefined);
+
+  const addMatchedStaffToDirectory = async (member: StaffMemberIn) => {
+    const existing = (await listStaffMembers()).find((staff) => staffNameKey(staff.full_name) === staffNameKey(member.full_name));
+    if (existing) {
+      throw new Error(`${existing.full_name} already has a Staff Directory record. Reactivate or edit that record instead of adding a duplicate.`);
     }
-    setPayNotices(notices);
+    await createStaffMember(member);
+    load(true);
+    setSuccess(`${member.full_name} was added to the Staff Directory.`);
+    await refreshReconcile();
+  };
+
+  // Heads-up when an entry's real bank amount differs from the computed net. Nothing is
+  // adjusted automatically, in either direction: the user adjusts the figures themselves.
+  const buildPayNotices = (entries: PayrollEntryOut[]) => {
+    setPayNotices(entries.flatMap((e) => {
+      if (e.paid_amount == null) return [];
+      const gap = Math.round((e.paid_amount - e.net_salary) * 100) / 100;
+      if (Math.abs(gap) < 0.01) return [];
+      return [
+        `${e.full_name}: bank paid ${formatCurrency(e.paid_amount)}, ${formatCurrency(Math.abs(gap))} ` +
+        `${gap > 0 ? 'more' : 'less'} than the computed net of ${formatCurrency(e.net_salary)}. Adjust it yourself if needed.`,
+      ];
+    }));
   };
 
   const isSkipped = (l: PayrollLine) => !l.is_paid && !!skipped[l.staff_id];
@@ -146,59 +175,68 @@ export function Payroll() {
       return updated;
     });
     setError(null);
-    setMissingTx([]);
+    setProcessIssues([]);
   };
 
-  const skipMissingAndProcess = async () => {
-    // Build updated skipped map using current missingTx names — a staff
-    // member who was manually linked should be processed, not skipped.
-    const newSkipped = { ...skipped };
-    lines
-      .filter((l) => missingTx.includes(l.full_name) && !manualLink[l.staff_id])
-      .forEach((l) => { newSkipped[l.staff_id] = true; });
-    setSkipped(newSkipped);
-    localStorage.setItem(`payroll_skip_${year}_${month}`, JSON.stringify(newSkipped));
-    setError(null);
-    setMissingTx([]);
-
-    // Compute payload without waiting for state flush
-    const payload: PayrollLineIn[] = lines
-      .filter((l) => !l.is_paid && !newSkipped[l.staff_id])
-      .map((l) => ({
-        staff_id: l.staff_id,
-        gross_salary: getGross(l),
-        bonus: getBonus(l),
-        other_deductions: getOther(l),
-        transaction_id: manualLink[l.staff_id]?.transactionId,
-      }));
-
-    if (payload.length === 0) return;
-
-    setProcessing(true);
+  // For staff still in the directory who are no longer employed: they drop off payroll (past entries are kept)
+  const deactivate = async (l: PayrollLine) => {
+    if (!window.confirm(`Deactivate ${l.full_name}? They will no longer appear in payroll until reactivated in the Staff Directory. Past payroll is kept.`)) return;
     try {
-      const entries = await processPayroll(year, month, payload, processIdempotencyKey);
-      buildPayNotices(entries);
-      setSuccess(`${MONTHS[month - 1]} ${year} payroll processed and linked to bank transactions.`);
-      setManualLink({});
-      load(true); // preserve overrides and skipped state
-    } catch (err: unknown) {
-      const axiosErr = err as { response?: { status?: number; data?: { detail?: { message?: string; missing?: string[] } } } };
-      const detail = axiosErr?.response?.data?.detail;
-      if (axiosErr?.response?.status === 422 && detail?.missing) {
-        setError(detail.message ?? 'Cannot process payroll');
-        setMissingTx(detail.missing);
-      } else {
-        setError('Failed to process payroll');
-      }
+      const member = (await listStaffMembers()).find((m) => m.id === l.staff_id);
+      if (!member) throw new Error('not found');
+      await updateStaffMember(member.id, { ...member, is_active: false });
+      setSuccess(`${l.full_name} was deactivated.`);
+      load(true);
+    } catch {
+      setError(`Could not deactivate ${l.full_name}.`);
+    }
+  };
+
+  // Bonuses are records, not typed amounts: open the Bonuses form for this staff member and month,
+  // then reload so the saved bonus flows into the payroll line.
+  const openBonusForm = async (staffId: number, amount?: number) => {
+    try {
+      const [staff, types, terms] = await Promise.all([listStaffMembers(true), getBonusTypes(), getTerms()]);
+      setBonusForm({ staffId, amount, staff, types, terms });
+    } catch {
+      setError('Could not load the bonus form.');
+    }
+  };
+
+  // The schedule pays less than the directory expects: record the gap as an other deduction (saved), then re-compare.
+  const deducting = useRef(false);
+  const deductFromReconcile = async (staffId: number, amount: number) => {
+    const name = reconcile?.lines.find((l) => l.staff_id === staffId)?.staff_name ?? 'this staff member';
+    if (!window.confirm(`Deduct ${formatCurrency(amount)} from ${name}'s ${MONTHS[month - 1]} ${year} pay as an other deduction?`)) return;
+    if (deducting.current) return; // a second click while the first is saving would deduct twice
+    deducting.current = true;
+    setError(null);
+    try {
+      const saved = await addOtherDeduction(year, month, staffId, amount);
+      // the row's typed override would otherwise keep the old value and be what Process sends
+      setOverrides((o) => (o[staffId] ? { ...o, [staffId]: { ...o[staffId], other: saved.other_deductions } } : o));
+      setSuccess(`${formatCurrency(amount)} was added to ${name}'s other deductions.`);
+      await Promise.all([load(true), refreshReconcile()]);
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+      setError(typeof detail === 'string' ? detail : `Could not add the deduction for ${name}.`);
     } finally {
-      setProcessing(false);
+      deducting.current = false;
     }
   };
 
   const getGross = (l: PayrollLine) => overrides[l.staff_id]?.gross ?? l.gross_salary;
-  const getBonus = (l: PayrollLine) => overrides[l.staff_id]?.bonus ?? l.bonus;
+  const getBonus = (l: PayrollLine) => l.bonus;
   const getOther = (l: PayrollLine) => overrides[l.staff_id]?.other ?? l.other_deductions;
   const getNet   = (l: PayrollLine) => Math.max(0, getGross(l) + getBonus(l) - l.loan_deduction - l.advance_deduction - getOther(l));
+
+  // Per-staff check against the reconciled schedule (keyed by the staff member each schedule row was linked to)
+  const reconcileByStaff = useMemo(
+    () => new Map((reconcile?.lines ?? []).filter((l) => l.staff_id != null).map((l) => [l.staff_id as number, l])),
+    [reconcile],
+  );
+  const checkFor = (l: PayrollLine): RowCheck | null =>
+    l.is_paid ? null : checkRow(getNet(l), reconcileByStaff.get(l.staff_id), reconcile !== null);
 
   // Totals exclude skipped rows
   const activeLines = lines.filter((l) => !isSkipped(l));
@@ -223,11 +261,16 @@ export function Payroll() {
   const hasAnyProcessed = lines.some((l) => l.is_paid);
   // Rows still pending (not paid, not skipped)
   const pendingLines = activeLines.filter((l) => !l.is_paid);
+  // Pending staff the schedule/bank check does not clear yet (the server re-validates on Process)
+  const blockers = pendingLines.filter((l) => isBlocking(checkFor(l)));
+  // Pending staff who differ from the schedule but can still be processed: the difference is saved as a note
+  const noted = pendingLines.filter((l) => isNoted(checkFor(l)));
 
   const handleProcess = async () => {
+    if (!reconcile) return;
     setProcessing(true);
     setError(null);
-    setMissingTx([]);
+    setProcessIssues([]);
     try {
       // Only process pending, non-skipped rows
       const payload: PayrollLineIn[] = pendingLines.map((l) => ({
@@ -235,19 +278,17 @@ export function Payroll() {
         gross_salary: getGross(l),
         bonus: getBonus(l),
         other_deductions: getOther(l),
-        transaction_id: manualLink[l.staff_id]?.transactionId,
       }));
-      const entries = await processPayroll(year, month, payload, processIdempotencyKey);
+      const entries = await processPayroll(year, month, payload, processIdempotencyKey, scheduleLinesFor(reconcile));
       buildPayNotices(entries);
-      setSuccess(`${MONTHS[month - 1]} ${year} payroll processed and linked to bank transactions.`);
-      setManualLink({});
+      setSuccess(`${MONTHS[month - 1]} ${year} payroll processed and matched to the schedule and bank payments.`);
       load(true); // preserve overrides and skipped state
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { status?: number; data?: { detail?: { message?: string; missing?: string[]; hint?: string } } } };
+      const axiosErr = err as { response?: { status?: number; data?: { detail?: { message?: string; issues?: PayrollProcessIssue[] } } } };
       const detail = axiosErr?.response?.data?.detail;
-      if (axiosErr?.response?.status === 422 && detail?.missing) {
+      if (axiosErr?.response?.status === 422 && detail?.issues) {
         setError(detail.message ?? 'Cannot process payroll');
-        setMissingTx(detail.missing);
+        setProcessIssues(detail.issues);
       } else {
         setError('Failed to process payroll');
       }
@@ -290,7 +331,7 @@ export function Payroll() {
             Payroll Calculator
           </h1>
           <p className="text-muted-foreground text-sm mt-1">
-            Monthly payroll — loan deductions are auto-calculated per staff member
+            Monthly payroll — each teacher is checked against the payroll schedule and the bank payment
           </p>
         </div>
 
@@ -320,99 +361,24 @@ export function Payroll() {
         </div>
       </div>
 
+      <SchedulePanel year={year} month={month} monthLabel={`${MONTHS[month - 1]} ${year}`} onResult={setReconcile} />
+      {reconcile && <ReconcileResults result={reconcile} onAddStaff={addMatchedStaffToDirectory} onAddBonus={openBonusForm} onAddDeduction={deductFromReconcile} />}
+
       {error && (
-        <div className="rounded-lg border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive space-y-2">
+        <div role="alert" className="rounded-lg border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive space-y-2">
           <div className="flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
-          {missingTx.length > 0 && (
-            <div className="pl-6 space-y-2">
-              <p className="text-xs font-semibold text-destructive">Missing salary transactions for:</p>
-              <ul className="text-xs space-y-1">
-                {missingTx.map((name, idx) => {
-                  const staffLine = lines.find((l) => l.full_name === name);
-                  const linked = staffLine ? manualLink[staffLine.staff_id] : undefined;
-                  return (
-                    <li key={`${name}-${staffLine?.staff_id ?? idx}`} className="flex items-center gap-2">
-                      <span>{name}</span>
-                      {linked ? (
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="text-green-700 dark:text-green-400">✓ linked to {linked.vendor}</span>
-                          <button
-                            type="button"
-                            onClick={() => staffLine && setManualLink((m) => {
-                              const updated = { ...m };
-                              delete updated[staffLine.staff_id];
-                              return updated;
-                            })}
-                            className="text-muted-foreground underline hover:no-underline"
-                          >
-                            Undo
-                          </button>
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setLinkingFor(name)}
-                          className="text-primary underline hover:no-underline"
-                        >
-                          Link transaction…
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-              <p className="text-xs text-destructive/90">
-                Import the bank statement for {MONTHS[month - 1]} {year} first, link an existing transaction above, or skip these staff members to process the rest now.
-              </p>
-              {(() => {
-                const unresolvedCount = missingTx.filter((name) => {
-                  const staffLine = lines.find((l) => l.full_name === name);
-                  return !staffLine || !manualLink[staffLine.staff_id];
-                }).length;
-                return (
-                  <button
-                    type="button"
-                    onClick={skipMissingAndProcess}
-                    disabled={processing}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-destructive px-3 py-1.5 text-xs font-medium text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50"
-                  >
-                    {processing ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-                    {unresolvedCount > 0
-                      ? `Skip ${unresolvedCount} staff & process the rest`
-                      : 'Process with linked transactions'}
-                  </button>
-                );
-              })()}
-            </div>
+          {processIssues.length > 0 && (
+            <ul className="pl-6 list-disc text-xs space-y-1">
+              {processIssues.map((i, idx) => (
+                <li key={`${i.staff_id}-${i.kind}-${idx}`}><strong>{i.full_name}</strong>: {i.message}</li>
+              ))}
+            </ul>
           )}
         </div>
       )}
-
-      {linkingFor && (() => {
-        const staffLine = lines.find((l) => l.full_name === linkingFor);
-        const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
-        const monthEnd = `${year}-${String(month).padStart(2, '0')}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
-        const excludeIds = Object.values(manualLink).map((m) => m.transactionId);
-        return (
-          <TransactionPickerModal
-            title={`Link a transaction for ${linkingFor}`}
-            category="Salary and Wages"
-            startDate={monthStart}
-            endDate={monthEnd}
-            excludeTransactionIds={excludeIds}
-            onClose={() => setLinkingFor(null)}
-            onSelect={(t) => {
-              if (staffLine) {
-                setManualLink((m) => ({ ...m, [staffLine.staff_id]: { transactionId: t.id, vendor: t.vendor || t.description } }));
-              }
-              setLinkingFor(null);
-            }}
-          />
-        );
-      })()}
 
       {success && (
         <div className="flex items-center gap-2 rounded-lg border border-green-300 bg-green-50 dark:border-green-900/50 dark:bg-green-950/20 px-4 py-3 text-sm text-green-700 dark:text-green-300">
@@ -509,7 +475,8 @@ export function Payroll() {
               </Button>
             )}
             {!isProcessed && pendingLines.length > 0 && (
-              <Button onClick={handleProcess} disabled={processing} size="sm">
+              <Button onClick={handleProcess} disabled={processing || blockers.length > 0} size="sm"
+                title={blockers.length > 0 ? 'Every pending staff member must match the schedule and the bank first' : undefined}>
                 {processing
                   ? <><Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />Processing…</>
                   : `Process Payroll${skippedCount > 0 ? ` (${pendingLines.length} staff)` : ''}`}
@@ -518,6 +485,18 @@ export function Payroll() {
           </div>
         </CardHeader>
         <CardContent>
+          {!loading && !isProcessed && pendingLines.length > 0 && blockers.length > 0 && (
+            <p className="mb-3 text-xs text-amber-700 dark:text-amber-400">
+              {reconcile === null
+                ? 'Load the payroll schedule above to process this month.'
+                : `${blockers.length} staff need attention before processing (see the Schedule Check column) — fix them, or Skip them to process the rest.`}
+            </p>
+          )}
+          {!loading && !isProcessed && blockers.length === 0 && noted.length > 0 && (
+            <p className="mb-3 text-xs text-amber-700 dark:text-amber-400">
+              {noted.length} staff differ from the schedule ({noted.map((l) => l.full_name).join(', ')}). You can still process them: the difference is saved as a note on their entry.
+            </p>
+          )}
           {loading ? (
             <div className="flex items-center gap-2 py-6 justify-center text-muted-foreground text-sm">
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -541,6 +520,8 @@ export function Payroll() {
                     <th className="text-right py-2 pr-3 font-medium">Advance Deduction</th>
                     <th className="text-right py-2 pr-3 font-medium">Other Deductions</th>
                     <th className="text-right py-2 pr-3 font-medium">Net Pay</th>
+                    <th className="text-right py-2 pr-3 font-medium">Schedule Net</th>
+                    <th className="text-center py-2 pr-3 font-medium">Schedule Check</th>
                     <th className="text-right py-2 pr-3 font-medium">Amount Paid</th>
                     <th className="text-center py-2 font-medium">Status</th>
                   </tr>
@@ -573,16 +554,19 @@ export function Payroll() {
                           )}
                         </td>
                         <td className="py-3 pr-3 text-right">
-                          {rowDisabled ? (
-                            <span className={skippedRow ? 'line-through text-muted-foreground' : (getBonus(l) > 0 ? 'text-income font-medium' : 'text-muted-foreground')}>
-                              {getBonus(l) > 0 ? formatCurrency(getBonus(l)) : '—'}
-                            </span>
-                          ) : (
-                            <NumCell
-                              value={getBonus(l)}
-                              onChange={(n) => setOverrides((o) => ({ ...o, [l.staff_id]: { ...o[l.staff_id], bonus: n } }))}
-                              disabled={false}
-                            />
+                          <span className={skippedRow ? 'line-through text-muted-foreground' : (getBonus(l) > 0 ? 'text-income font-medium' : 'text-muted-foreground')}>
+                            {getBonus(l) > 0 ? formatCurrency(getBonus(l)) : '—'}
+                          </span>
+                          {!rowDisabled && (
+                            <button
+                              type="button"
+                              aria-label={`Add bonus for ${l.full_name}`}
+                              title="Add a bonus — it is saved under Bonuses"
+                              onClick={() => openBonusForm(l.staff_id)}
+                              className="ml-2 text-xs text-primary underline hover:no-underline"
+                            >
+                              + Bonus
+                            </button>
                           )}
                         </td>
                         <td className="py-3 pr-3 text-right text-expense font-medium">
@@ -605,6 +589,7 @@ export function Payroll() {
                         <td className={`py-3 pr-3 text-right font-semibold ${skippedRow ? 'line-through text-muted-foreground' : 'text-primary'}`}>
                           {formatCurrency(getNet(l))}
                         </td>
+                        <ScheduleCells check={skippedRow ? null : checkFor(l)} />
                         <td className="py-3 pr-3 text-right">
                           {l.is_paid && l.paid_amount != null ? (
                             Math.abs(l.paid_amount - l.net_salary) > 0.009 ? (
@@ -640,6 +625,13 @@ export function Payroll() {
                               >
                                 Undo
                               </button>
+                              <button
+                                type="button"
+                                onClick={() => deactivate(l)}
+                                className="text-xs text-destructive underline hover:no-underline"
+                              >
+                                Deactivate
+                              </button>
                             </div>
                           ) : (
                             <div className="flex flex-col items-center gap-1">
@@ -650,6 +642,13 @@ export function Payroll() {
                                 className="text-xs text-orange-600 underline hover:no-underline"
                               >
                                 Skip
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deactivate(l)}
+                                className="text-xs text-destructive underline hover:no-underline"
+                              >
+                                Deactivate
                               </button>
                             </div>
                           )}
@@ -677,7 +676,7 @@ export function Payroll() {
                       {totalOther > 0 ? `(${formatCurrency(totalOther)})` : '—'}
                     </td>
                     <td className="py-3 pr-3 text-right text-primary">{formatCurrency(totalNet)}</td>
-                    <td />
+                    <td colSpan={3} />
                   </tr>
                 </tfoot>
               </table>
@@ -688,18 +687,29 @@ export function Payroll() {
             <div className="mt-4 flex items-start gap-2 rounded-lg bg-muted/30 border border-border px-4 py-3 text-xs text-muted-foreground">
               <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
               <span>
-                Adjust gross salary and bonuses before processing. Loan and IOU deductions are calculated
+                Adjust gross salary before processing, and add bonuses with + Bonus (they are saved under Bonuses). Loan and IOU deductions are calculated
                 automatically — record them under Staff → Loans or Staff → IOU, not here.{' '}
                 <strong className="text-foreground">Other Deductions</strong> is only for one-off charges
                 (uniform, fines, etc.) that don't belong to a loan or IOU.{' '}
                 <strong className="text-foreground">Before clicking "Process Payroll"</strong>, import the bank
-                statement for this month — salary payments in the statement are used to verify and link each staff
-                member's transaction.
+                statement for this month and load the payroll schedule above — each teacher must be matched by a bank
+                payment within ₦100 of the schedule, and the total here must agree with the schedule.
               </span>
             </div>
           )}
         </CardContent>
       </Card>
+
+      {bonusForm && (
+        <BonusFormModal
+          staffList={bonusForm.staff}
+          bonusTypes={bonusForm.types}
+          terms={bonusForm.terms}
+          defaults={{ staffId: bonusForm.staffId, year, month, amount: bonusForm.amount }}
+          onClose={() => setBonusForm(null)}
+          onSaved={() => { setBonusForm(null); load(true); void refreshReconcile(); }}
+        />
+      )}
 
       {/* Reset confirmation */}
       {showResetConfirm && (

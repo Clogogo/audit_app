@@ -59,6 +59,7 @@ export interface Transaction {
   duplicate_of_id?: number;
   duplicate_reviewed?: boolean;
   duplicate_confidence?: number;
+  student_name?: string | null; // Duplicates queue only
 }
 
 export interface TransactionCreate {
@@ -93,24 +94,6 @@ export interface TransactionSummary {
 export interface TransactionAISummary {
   narrative: string | null;
   available: boolean;
-}
-
-export interface UploadedFile {
-  id: number;
-  original_name: string;
-  stored_path: string;
-  mime_type: string;
-  ocr_text?: string;
-  ai_result?: {
-    amount?: number;
-    currency?: string;
-    date?: string;
-    vendor?: string;
-    category?: string;
-    type?: TransactionType;
-    description?: string;
-  };
-  created_at: string;
 }
 
 export interface BankStatement {
@@ -177,6 +160,8 @@ export interface Term {
   name: string;
   start_date: string;
   end_date: string;
+  term_number?: number | null;
+  academic_year?: number | null;
   created_at: string;
 }
 
@@ -184,6 +169,241 @@ export interface TermCreate {
   name: string;
   start_date: string;
   end_date: string;
+  term_number?: number | null;
+  academic_year?: number | null;
+}
+
+export interface PaymentTypeRef {
+  id: number;
+  key: string;
+  label: string;
+}
+
+export interface Teacher {
+  id: number;
+  full_name: string;
+  role: string | null;
+}
+
+export interface Class {
+  id: number;
+  code: string;
+  name: string;
+  teacher_id: number | null;
+  teacher_name: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface NewCharge {
+  name: string;
+  amount: number;
+  payment_type?: string; // left out, the payment's name is its type
+  active?: boolean;      // for a new name: offer it again
+}
+
+export interface ClassUpdate {
+  name: string;
+  is_active: boolean;
+  teacher_id?: number | null;
+  term_id?: number;
+  add_charges?: NewCharge[];
+  remove_charge_ids?: number[];
+}
+
+export interface ClassIn extends Omit<ClassUpdate, 'is_active'> {
+  code: string;
+}
+
+/** A fee owed by a class or a single student — shown as a "payment" in the UI. */
+export interface Charge {
+  id: number;
+  name: string;
+  amount: number;
+  payment_type: string;
+  term_id: number;
+  class_code: string | null;
+  student_id: number | null;
+  target_name: string;
+  student_count: number;
+  collected: number;
+  /** false once money was recorded directly against it */
+  removable: boolean;
+  /** what the students owe for it, after discounts */
+  expected: number;
+}
+
+export interface ChargeIn {
+  name: string;
+  amount: number;
+  payment_type?: string; // left out, the payment's name is its type
+  active?: boolean;      // for a new name: offer it again
+  term_id: number;
+  class_code?: string;
+  student_id?: number;
+}
+
+export interface ChargeStatus {
+  id: number;
+  name: string;
+  payment_type: string;
+  amount: number;       // what this student owes, after any discount
+  full_amount: number;
+  paid: number;
+}
+
+/** A discount off the ticked fees; null means the class fees as they are. */
+export interface Discount {
+  type: 'percent' | 'fixed';
+  value: number;
+  charge_ids: number[];
+}
+
+export interface Student {
+  id: number;
+  name: string;
+  guardian_name?: string | null;
+  guardian_phone?: string | null;
+  is_active: boolean;
+  created_at: string;
+  current_payment_reference?: string | null;
+}
+
+export interface StudentIn {
+  name: string;
+  guardian_name?: string | null;
+  guardian_phone?: string | null;
+  is_active?: boolean;
+  /** enroll in the same request, when adding a student */
+  enroll?: EnrollmentIn;
+}
+
+export interface Enrollment {
+  id: number;
+  student_id: number;
+  term_id: number;
+  class_code: string;
+  serial_number: number;
+  payment_reference: string;
+  created_at: string;
+}
+
+export interface EnrollmentIn {
+  term_id: number;
+  class_code: string;
+  discount?: Discount | null;
+}
+
+export interface Receipt {
+  id: number;
+  label: string;
+  amount: number;
+  date: string;
+  match_method: string;
+}
+
+export interface EnrollmentForTerm {
+  enrollment_id: number;
+  student_id: number;
+  student_name: string;
+  class_code: string;
+  serial_number: number;
+  payment_reference: string;
+  charges: ChargeStatus[];
+  receipts: Receipt[];
+  total_due: number;
+  amount_paid: number;
+  paid: number;              // of this term's fees, from anywhere
+  brought_forward: number;   // unpaid from earlier terms
+  credit: number;            // paid above all fees so far
+  from_family: number;
+  from_other_terms: number;
+  discount: Discount | null;
+  family_id: number | null;
+  family_name: string | null;
+}
+
+export interface FamilyIn {
+  name: string;
+  guardian_name?: string | null;
+  guardian_phone?: string | null;
+  /** in the order they are paid */
+  student_ids: number[];
+}
+
+export interface Family extends FamilyIn {
+  id: number;
+  prefix: string;
+}
+
+export interface FamilyMember {
+  student_id: number;
+  student_name: string;
+  class_code: string | null;
+  payment_reference: string | null;
+  discounted: boolean;
+  total_due: number;
+  paid: number;
+  owing: number;
+}
+
+export interface FamilyTerm extends Family {
+  payment_reference: string | null;
+  members: FamilyMember[];
+  total_due: number;
+  paid: number;
+  owing: number;
+  credit: number;
+  receipts: Receipt[];
+}
+
+export type PaymentType = string;
+
+export interface PaymentTypeOut {
+  id: number;
+  key: string;
+  label: string;
+  is_active: boolean;
+  created_at: string;
+  used_names?: string[];
+}
+
+export interface PaymentTypeIn {
+  key: string;
+  label: string;
+  is_active?: boolean;
+}
+
+export interface PaymentTypeUpdate {
+  label: string;
+  is_active: boolean;
+}
+
+export interface StudentPayment {
+  id: number;
+  enrollment_id: number;
+  transaction_id: number;
+  match_method: string;
+  payment_type: PaymentType;
+  created_at: string;
+}
+
+export interface RecordPaymentIn {
+  enrollment_id: number;
+  amount: number;
+  date: string;
+  charge_id?: number;
+  payment_type?: PaymentType;
+  description?: string | null;
+  is_new_money?: boolean; // staff saw the matching bank payments: it is none of them
+}
+
+export interface BankPaymentCandidate {
+  id: number;
+  date: string;
+  amount: number;
+  description: string;
+  bank: string | null;
 }
 
 export interface AuditLogEntry {
@@ -197,37 +417,6 @@ export interface AuditLogEntry {
 }
 
 // ── Batch Upload ──────────────────────────────────────────────────────────────
-
-export interface BatchItem {
-  amount?: number;
-  currency?: string;
-  date?: string;
-  vendor?: string;
-  category?: string;
-  type?: TransactionType;
-  description?: string;
-  reference?: string;
-}
-
-export interface BatchUploadResult {
-  file_id: number;
-  original_name: string;
-  mime_type: string;
-  item_count: number;
-  items: BatchItem[];
-}
-
-export interface BatchConfirmItem {
-  amount: number;
-  currency: string;
-  category: string;
-  description: string;
-  date: string;
-  vendor?: string;
-  bank?: string;
-  type: TransactionType;
-  file_id?: number;
-}
 
 // ── Statement Import ──────────────────────────────────────────────────────────
 
@@ -351,6 +540,7 @@ export const EXPENSE_CATEGORIES = [
   'Exam',
   // System
   'Internal Transfer',
+  'Suspense / Refunds payable',
   'Other',
 ];
 
@@ -370,6 +560,7 @@ export const INCOME_CATEGORIES = [
   'Gift',
   'Refund',
   'Internal Transfer',
+  'Suspense / Refunds payable',
   'Other',
 ];
 // ── LLM Bank Statement Parsing ────────────────────────────────────────────────
@@ -904,7 +1095,6 @@ export interface PayrollEntryOut {
   /** Actual amount of the linked bank transaction */
   paid_amount?: number | null;
   /** Amount added to bonus because the bank paid more than computed net */
-  bonus_excess?: number;
 }
 
 // ── School Assets ─────────────────────────────────────────────────────────────
@@ -1174,4 +1364,259 @@ export interface TeacherBonusIn {
   end_month?: number | null;
   term_id?: number | null;
   notes?: string | null;
+}
+
+// ── Payroll reconciliation ────────────────────────────────────────────────────
+
+export type ReconcileStatus = 'matched' | 'underpaid' | 'overpaid' | 'not_paid';
+
+export interface PayrollReconcileLine {
+  row_number: number;
+  name: string;
+  account_number: string | null;
+  expected_amount: number;
+  paid_amount: number;
+  difference: number;
+  status: ReconcileStatus;
+  transaction_ids: number[];
+  paid_to: string | null;
+  paid_date: string | null;
+  note: string | null;
+  /** other bank payments that look like this person's but were not used — a possible duplicate */
+  extra_payment_ids: number[];
+  extra_paid_amount: number;
+  /** what the bank actually paid: the truth for account number and bank */
+  paid_account: string | null;
+  paid_bank: string | null;
+  /** unpaid row + an unclaimed payment of about the same amount */
+  suggested_payments: PayrollSuggestedPayment[];
+  account_source: 'sheet' | 'directory' | null;
+  directory_account: string | null;
+  account_check: 'ok' | 'missing' | 'differs' | null;
+  // Staff-directory cross-check; null when the row could not be linked to a staff member
+  staff_id: number | null;
+  staff_name: string | null;
+  computed_net: number | null;
+  net_difference: number | null;
+  in_sync: boolean | null;
+}
+
+export interface PayrollSuggestedPayment {
+  id: number;
+  date: string;
+  amount: number;
+  vendor: string | null;
+  account: string | null;
+  bank: string | null;
+}
+
+export interface PayrollReconcileUnlinkedStaff {
+  staff_id: number;
+  full_name: string;
+  computed_net: number;
+}
+
+export interface PayrollReconcileSkippedRow {
+  row_number: number;
+  reason: string;
+  ignored: boolean;
+  label: string;
+}
+
+export interface PayrollReconcileUnmatched {
+  id: number;
+  date: string;
+  amount: number;
+  description: string;
+  vendor: string | null;
+}
+
+export interface PayrollReconcileSummary {
+  rows: number;
+  matched: number;
+  underpaid: number;
+  overpaid: number;
+  not_paid: number;
+  expected_total: number;
+  paid_total: number;
+  unmatched_payments: number;
+  unmatched_total: number;
+}
+
+export interface PayrollReconcileResult {
+  year: number;
+  month: number;
+  lines: PayrollReconcileLine[];
+  skipped_rows: PayrollReconcileSkippedRow[];
+  notes: string[];
+  unlinked_staff: PayrollReconcileUnlinkedStaff[];
+  unmatched_transactions: PayrollReconcileUnmatched[];
+  summary: PayrollReconcileSummary;
+  /** when this schedule was saved for the month */
+  saved_at?: string | null;
+}
+
+export interface PayrollScheduleLineIn {
+  row_number: number;
+  name: string;
+  amount: number;
+  account_number: string | null;
+}
+
+export interface PayrollProcessIssue {
+  staff_id: number;
+  full_name: string;
+  kind: string;
+  message: string;
+  expected: number | null;
+  paid: number | null;
+  computed: number | null;
+}
+
+export interface NextPayrollMonth {
+  year: number;
+  month: number;
+}
+
+// ── Chart of Accounts and accounting reports ─────────────────────────────────
+
+export interface ChartAccount {
+  code: string;
+  name: string;
+  description: string | null;
+  category: 'Assets' | 'Liabilities' | 'Equity' | 'Income' | 'Expenses';
+  statement_section: string;
+  normal_balance: 'Debit' | 'Credit';
+  scope: string | null;
+  is_postable: boolean;
+  status: string;
+}
+
+export interface ChartResponse {
+  imported: boolean;
+  accounts: ChartAccount[];
+}
+
+export interface ChartImportResult {
+  created: number;
+  updated: number;
+  total: number;
+}
+
+export interface CategoryMappingRow {
+  category: string;
+  type: 'income' | 'expense';
+  tx_count: number;
+  total: number;
+  account_code: string | null;
+  suggested_code: string | null;
+}
+
+export interface MappingsResponse {
+  chart_imported: boolean;
+  rows: CategoryMappingRow[];
+}
+
+export interface UnmappedItem {
+  category: string;
+  type: 'income' | 'expense';
+  count: number;
+  amount: number;
+}
+
+export interface PLAccountLine {
+  code: string;
+  name: string;
+  amount: number;
+}
+
+export interface PLSection {
+  section: string;
+  total: number;
+  accounts: PLAccountLine[];
+}
+
+export interface ProfitAndLoss {
+  start_date: string;
+  end_date: string;
+  sections: PLSection[];
+  gross_profit: number;
+  operating_profit: number;
+  profit_before_tax: number;
+  net_profit: number;
+  unmapped_income: number;
+  unmapped_expense: number;
+  unmapped: UnmappedItem[];
+}
+
+export interface TrialBalanceRow {
+  code: string;
+  name: string;
+  category: string;
+  debit: number;
+  credit: number;
+}
+
+export interface TrialBalance {
+  start_date: string;
+  end_date: string;
+  rows: TrialBalanceRow[];
+  total_debit: number;
+  total_credit: number;
+  balanced: boolean;
+  unmapped: UnmappedItem[];
+}
+
+export interface LedgerRow {
+  id: number;
+  date: string;
+  type: 'income' | 'expense';
+  category: string;
+  debit: number;
+  credit: number;
+  description: string | null;
+  vendor: string | null;
+}
+
+export interface Ledger {
+  code: string;
+  name: string;
+  category: string;
+  rows: LedgerRow[];
+  total_debit: number;
+  total_credit: number;
+  start_date: string;
+  end_date: string;
+}
+
+// ── Financial Reports hub ────────────────────────────────────────────────────
+export type ReportColumnKind = 'text' | 'money' | 'date' | 'pct';
+export interface FinancialReport {
+  slug: string;
+  title: string;
+  subtitle: string;
+  estimate: boolean;
+  current_only: boolean;   // shows today's balances whatever date is picked
+  assumptions: string[];
+  start_date: string;
+  as_at: string;
+  summary: { label: string; value: number | string; kind: ReportColumnKind }[];
+  sections: {
+    title: string;
+    note: string | null;
+    columns: { key: string; label: string; kind: ReportColumnKind }[];
+    rows: Record<string, string | number | boolean>[];
+    total: Record<string, string | number> | null;
+  }[];
+}
+
+export type SystemLogLevel = 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL';
+
+export interface SystemLogEntry {
+  id: number;
+  level: SystemLogLevel;
+  source: string;
+  message: string;
+  detail: string | null;
+  timestamp: string;
 }

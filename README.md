@@ -1,10 +1,10 @@
 # FinanceAudit
 
-A finance and payroll audit application: transaction tracking, bank statement reconciliation, AI-assisted receipt parsing, staff payroll (with loans and one-off salary advances), tax reporting, and audit logging.
+A finance and payroll audit application: transaction tracking, bank statement reconciliation, AI summaries and AI-assisted bank-statement parsing, staff payroll (with loans and one-off salary advances), tax reporting, and audit logging.
 
 - **Backend:** FastAPI (Python 3.13) + SQLAlchemy 2.0 — `apps/api/`
 - **Frontend:** React 18 + Vite + TypeScript + Tailwind CSS — `apps/web/`
-- **Monorepo:** Nx 21
+- **Tasks:** npm scripts in the root `package.json`
 
 ## Production
 
@@ -22,27 +22,23 @@ The backend deploy job polls the Render API until the new deploy reports `live` 
 ## Branching & release flow
 
 ```
-feature/* ──PR──▶ staging ──PR──▶ main ──auto-deploy──▶ production
+feature/* ──PR──▶ main ──auto-deploy──▶ production
 ```
 
-- **`staging`** — integration branch. PRs require all 4 CI checks to pass (`Backend — checks`, `Backend — tests (Postgres)`, `Frontend — build`, `Frontend — tests`). No required approvals, but branch protection is enforced for admins too.
-- **`main`** — production. Same 4 checks, plus:
-  - `strict` — the PR branch must be up to date with `main` before merging
-  - `required_conversation_resolution` — all GitHub Copilot automated review threads must be resolved before merging
-  - Use `--merge` (regular merge commit) for `staging → main` PRs — **not squash**
+- **`main`** — production. Changes go in through a pull request, which needs:
+  - the four CI checks: `Backend — checks`, `Backend — tests (Postgres)`, `Frontend — build`, `Frontend — tests`
+  - the branch to be up to date with `main`
+  - a successful `Preview – audit-app` deployment from Vercel
+  - every review comment thread marked resolved
 
-GitHub Copilot's automated PR reviewer (`copilot-pull-request-reviewer`) leaves inline comments on most PRs. Treat its findings as you would a human reviewer's — fix real issues, add regression tests, then resolve the thread once addressed (resolving without fixing won't satisfy the `main` branch protection rule's *intent*, but GitHub only enforces that threads are marked resolved, not that they were acted on — don't abuse that).
-
-Standard PR cleanup after merging: delete the feature branch (`gh pr merge --delete-branch`), then `git checkout staging && git pull`.
-
-After every `staging → main` merge, the [Sync main → staging](.github/workflows/sync-main-to-staging.yml) workflow automatically opens a PR merging main back into staging (with auto-merge enabled), so staging never shows as "behind main". To check whether staging and main actually differ in content: `git diff origin/main origin/staging --stat`.
+After merging, delete the feature branch (`gh pr merge --delete-branch`), then `git checkout main && git pull`.
 
 ## Local development
 
 ### Prerequisites
 - Node.js 22, npm
 - Python 3.13 (a venv at `apps/api/.venv` is expected — Homebrew Python on macOS is externally managed and won't allow global `pip install`)
-- [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) (`brew install tesseract` on macOS) — required for receipt OCR
+- [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) (`brew install tesseract` on macOS) — used for OCR of scanned PDF bank statements
 
 ### Setup
 
@@ -84,8 +80,8 @@ Frontend (`apps/web/.env` or root `.env` consumed by Vite): `VITE_API_URL` — t
 
 ```bash
 npm start                       # both frontend (:4200) and backend (:8000) in parallel
-npx nx run web:serve            # frontend only
-npx nx run api:serve            # backend only — uvicorn --reload
+npm run start:web               # frontend only
+npm run start:api               # backend only — uvicorn --reload
 ```
 
 - Frontend: http://localhost:4200
@@ -98,9 +94,9 @@ npx nx run api:serve            # backend only — uvicorn --reload
 cd apps/api && source .venv/bin/activate && pytest tests -q
 
 # Frontend
-npx nx run web:test             # vitest
+npm test                        # vitest
 npx tsc --noEmit -p apps/web/tsconfig.app.json   # typecheck
-npx nx run web:build            # production build
+npm run build                   # production build
 ```
 
 CI runs the backend suite against a real Postgres service container (not SQLite) — SQLite has previously hidden production-only bugs around boolean-column comparisons and date functions.
@@ -109,7 +105,7 @@ CI runs the backend suite against a real Postgres service container (not SQLite)
 
 - Transaction CRUD with full audit logging
 - Bank statement import (CSV/Excel/PDF) with a reconciliation engine
-- AI receipt upload: Tesseract OCR + `pdfplumber` → LLM (via OpenRouter) to pre-fill the transaction form
+- AI features (OpenRouter free model router): dashboard and staff summaries, AI bank-statement parsing, optional AI category suggestions (`ENABLE_AI_CATEGORIZATION`)
 - Staff Loans — installment-based, recovery driven by recorded `StaffLoanPayment` entries (not a formula)
 - Advance Payment (IOU) — one-off salary advances, fully recovered from the next payroll run processed after they're issued
 - Payroll — computes net pay per staff member per period, factoring in loan and advance deductions (capped together so they can never exceed a line's earnings) and other deductions

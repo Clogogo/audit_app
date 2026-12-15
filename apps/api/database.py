@@ -34,6 +34,7 @@ logger.info(f"Using database engine: {DATABASE_URL.split('://')[0]}")  # never l
 engine = create_engine(
     DATABASE_URL,
     connect_args=connect_args,
+    pool_pre_ping=True,  # Neon drops idle connections; test each pooled one before use and reconnect if dead
     echo=os.getenv("SQL_ECHO", "False") == "True",
 )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -88,6 +89,12 @@ def initialize_database() -> None:
         "staff_loan_payments": [
             "transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL",
         ],
+        "bank_statements": [
+            "opening_balance DOUBLE PRECISION",   # not REAL: that is 4-byte on Postgres and would blur kobo
+            "closing_balance DOUBLE PRECISION",
+            "total_debit DOUBLE PRECISION",
+            "total_credit DOUBLE PRECISION",
+        ],
         "bank_accounts": [
             "opening_balance REAL",
             "opening_balance_date DATE",
@@ -95,6 +102,23 @@ def initialize_database() -> None:
         ],
         "advance_payments": [
             "remaining_amount REAL DEFAULT 0.0",
+        ],
+        "classes": [
+            "teacher_id INTEGER",
+        ],
+        "student_payments": [
+            "payment_type VARCHAR(30) DEFAULT 'school_fee'",
+            "charge_id INTEGER",
+            "family_id INTEGER",
+        ],
+        "enrollments": [
+            "discount_type VARCHAR(10)",
+            "discount_value REAL",
+            "discount_charge_ids TEXT",
+        ],
+        "terms": [
+            "term_number INTEGER",
+            "academic_year INTEGER",
         ],
         "teacher_bonuses": [
             "frequency VARCHAR(20) DEFAULT 'onetime'",
@@ -245,6 +269,8 @@ def initialize_database() -> None:
 
     _seed_roles_and_permissions()
     _seed_bonus_types()
+    _seed_classes()
+    _seed_payment_types()
 
 
 # One (key, label) per app section — a fixed set defined by the app's own
@@ -384,4 +410,50 @@ def _seed_bonus_types() -> None:
                     basis_is_salary=basis_is_salary,
                     default_percentage=default_percentage,
                 ))
+        session.commit()
+
+
+_CLASS_SEEDS = [
+    ("PS", "Pre-School"), ("K", "Kindergarten"),
+    ("N1", "Nursery 1"), ("N2", "Nursery 2"),
+    ("P1", "Primary 1"), ("P2", "Primary 2"), ("P3", "Primary 3"),
+    ("P4", "Primary 4"), ("P5", "Primary 5"), ("P6", "Primary 6"),
+    ("J1", "JSS 1"), ("J2", "JSS 2"), ("J3", "JSS 3"),
+    ("S1", "SSS 1"), ("S2", "SSS 2"), ("S3", "SSS 3"),
+]
+
+
+def _seed_classes() -> None:
+    """One-time seed of the classes admins used to have hardcoded — same
+    idempotent shape as _seed_bonus_types(). Admins can rename, retire or
+    add classes afterward via the Classes CRUD endpoints."""
+    from models import Class
+
+    with SessionLocal() as session:
+        existing_codes = {c.code for c in session.query(Class).all()}
+        for code, name in _CLASS_SEEDS:
+            if code not in existing_codes:
+                session.add(Class(code=code, name=name))
+        session.commit()
+
+
+_PAYMENT_TYPE_SEEDS = [
+    ("school_fee", "School Fee"),
+    ("lesson_fee", "Lesson Fee"),
+    ("party_money", "Party Money"),
+    ("book_money", "Book Money"),
+]
+
+
+def _seed_payment_types() -> None:
+    """One-time seed of the payment types admins used to have hardcoded —
+    same idempotent shape as _seed_classes(). Admins can add new fee types
+    via the Payment Types CRUD endpoints."""
+    from models import PaymentType
+
+    with SessionLocal() as session:
+        existing_keys = {p.key for p in session.query(PaymentType).all()}
+        for key, label in _PAYMENT_TYPE_SEEDS:
+            if key not in existing_keys:
+                session.add(PaymentType(key=key, label=label))
         session.commit()

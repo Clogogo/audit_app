@@ -149,6 +149,7 @@ class TransactionOut(BaseModel):
     duplicate_of_id: Optional[int] = None
     duplicate_reviewed: bool = False
     duplicate_confidence: Optional[float] = None
+    student_name: Optional[str] = None  # filled in by the Duplicates queue only
 
     model_config = {"from_attributes": True}
 
@@ -179,67 +180,6 @@ class TransactionSummary(BaseModel):
 class TransactionAISummary(BaseModel):
     narrative: Optional[str] = None
     available: bool
-
-
-# ── Uploaded Files ────────────────────────────────────────────────────────────
-
-class AIResult(BaseModel):
-    amount: Optional[float] = None
-    currency: Optional[str] = None
-    date: Optional[str] = None
-    vendor: Optional[str] = None
-    category: Optional[str] = None
-    type: Optional[str] = None
-    description: Optional[str] = None
-
-
-class UploadedFileOut(BaseModel):
-    id: int
-    original_name: str
-    stored_path: str
-    mime_type: str
-    ocr_text: Optional[str]
-    ai_result: Optional[AIResult]
-    created_at: datetime
-
-    model_config = {"from_attributes": True}
-
-
-# ── Batch extraction ───────────────────────────────────────────────────────────
-
-class BatchItem(BaseModel):
-    amount: Optional[float] = None
-    currency: Optional[str] = "USD"
-    date: Optional[str] = None
-    vendor: Optional[str] = None
-    category: Optional[str] = None
-    type: Optional[str] = "expense"
-    description: Optional[str] = None
-    reference: Optional[str] = None
-
-
-class BatchUploadResult(BaseModel):
-    file_id: int
-    original_name: str
-    mime_type: str
-    item_count: int
-    items: list[BatchItem]
-
-
-class BatchConfirmItem(BaseModel):
-    amount: float
-    currency: str = "NGN"
-    category: str
-    description: str
-    date: date
-    vendor: Optional[str] = None
-    bank: Optional[str] = None
-    type: str = "expense"
-    file_id: Optional[int] = None
-
-
-class BatchConfirmRequest(BaseModel):
-    items: list[BatchConfirmItem]
 
 
 # ── Statement Import ───────────────────────────────────────────────────────────
@@ -383,6 +323,10 @@ class BankStatementOut(BaseModel):
     file_path: Optional[str]  # None for CSV/Excel (parsed from memory)
     file_type: str
     status: str
+    opening_balance: Optional[float] = None
+    closing_balance: Optional[float] = None
+    total_debit: Optional[float] = None
+    total_credit: Optional[float] = None
     created_at: datetime
     transaction_count: Optional[int] = None
     matched_count: Optional[int] = None
@@ -431,6 +375,17 @@ class AuditLogOut(BaseModel):
     action: str
     old_values: Optional[Any]
     new_values: Optional[Any]
+    timestamp: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class SystemLogOut(BaseModel):
+    id: int
+    level: str
+    source: str
+    message: str
+    detail: Optional[str]
     timestamp: datetime
 
     model_config = {"from_attributes": True}

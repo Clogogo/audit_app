@@ -1,7 +1,7 @@
 from datetime import datetime, date
 from typing import Optional
 from sqlalchemy import (
-    Integer, String, Float, Date, DateTime, ForeignKey, Text, Enum, Index, Boolean
+    Integer, String, Float, Date, DateTime, ForeignKey, Text, Enum, Index, Boolean, CheckConstraint, UniqueConstraint
 )
 from sqlalchemy.sql import func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -93,6 +93,8 @@ class PasswordResetToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+# Legacy: the receipt-upload feature was removed. The table stays so existing attachments and
+# Transaction.file_id keep working (dropping it would be a destructive migration).
 class UploadedFile(Base):
     __tablename__ = "uploaded_files"
 
@@ -160,6 +162,11 @@ class BankStatement(Base):
     file_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)  # Only PDFs are saved to disk
     file_type: Mapped[str] = mapped_column(String(20))  # csv | excel | pdf
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending | reconciled
+    # The bank's own summary block, when the file has one (used to check the import against the account record)
+    opening_balance: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    closing_balance: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    total_debit: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    total_credit: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     bank_account: Mapped[Optional["BankAccount"]] = relationship("BankAccount", back_populates="statements")
@@ -440,9 +447,169 @@ class Term(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String(100))
+    term_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # 1/2/3 within the school year — used to build student payment-reference codes (MLS/{class_code}/{term_number}{serial:02d})
+    academic_year: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # e.g. 2026 for the 2026/2027 school year — shared by all terms of that year, so student serial numbers pool across them instead of resetting each term
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Class(Base):
+    """A class/grade level, CRUD-managed by admins — not hardcoded, so a
+    new class can be added without a code change. `code` is what
+    Enrollment.class_code and the payment-reference format embed."""
+    __tablename__ = "classes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    code: Mapped[str] = mapped_column(String(5), unique=True)
+    name: Mapped[str] = mapped_column(String(100))
+    teacher_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("staff.id", ondelete="SET NULL"), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    teacher: Mapped[Optional["Staff"]] = relationship("Staff")
+
+    @property
+    def teacher_name(self) -> Optional[str]:
+        return self.teacher.full_name if self.teacher else None
+
+
+class PaymentType(Base):
+    """A kind of fee a student can pay (school fee, lesson fee, party money,
+    book money, ...) — CRUD-managed, not hardcoded, so a new fee type can be
+    added without a code change. `key` is the stable identifier stored on
+    StudentPayment.payment_type; it never changes after creation."""
+    __tablename__ = "payment_types"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    key: Mapped[str] = mapped_column(String(30), unique=True)
+    label: Mapped[str] = mapped_column(String(100))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Charge(Base):
+    """A fee students owe — the UI calls this a "payment". It targets exactly
+    one of a class (everyone enrolled in it that term, including late
+    joiners) or a single student. Money actually received is a
+    StudentPayment, which may point back here."""
+    __tablename__ = "charges"
+    __table_args__ = (
+        CheckConstraint("(class_code IS NULL) <> (student_id IS NULL)", name="ck_charge_one_target"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    amount: Mapped[float] = mapped_column(Float)
+    payment_type: Mapped[str] = mapped_column(String(30))  # PaymentType.key
+    term_id: Mapped[int] = mapped_column(Integer, ForeignKey("terms.id", ondelete="CASCADE"), index=True)
+    class_code: Mapped[Optional[str]] = mapped_column(String(5), nullable=True)
+    student_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("students.id", ondelete="CASCADE"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Student(Base):
+    """A pupil's permanent identity — independent of class or term, which
+    change via Enrollment as the student is promoted each year."""
+    __tablename__ = "students"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    guardian_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    guardian_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    enrollments: Mapped[list["Enrollment"]] = relationship(
+        "Enrollment", back_populates="student", cascade="all, delete-orphan", order_by="Enrollment.id"
+    )
+
+
+class Enrollment(Base):
+    """A student's placement in one class for one term. This, not Student, is
+    what the payment-reference code encodes — the code changes every term as
+    students are promoted, so serial_number is scoped per (term_id, class_code),
+    not per student."""
+    __tablename__ = "enrollments"
+    __table_args__ = (
+        UniqueConstraint("term_id", "class_code", "serial_number", name="uq_enrollment_term_class_serial"),
+        UniqueConstraint("student_id", "term_id", name="uq_enrollment_student_term"),  # one class per student per term
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    student_id: Mapped[int] = mapped_column(Integer, ForeignKey("students.id", ondelete="CASCADE"))
+    term_id: Mapped[int] = mapped_column(Integer, ForeignKey("terms.id", ondelete="CASCADE"))
+    class_code: Mapped[str] = mapped_column(String(5))
+    serial_number: Mapped[int] = mapped_column(Integer)
+    # discount for this term: None, or "percent"/"fixed" off the charges listed (JSON ids)
+    discount_type: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    discount_value: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    discount_charge_ids: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    student: Mapped["Student"] = relationship("Student", back_populates="enrollments")
+    term: Mapped["Term"] = relationship("Term")
+    payments: Mapped[list["StudentPayment"]] = relationship(
+        "StudentPayment", back_populates="enrollment", cascade="all, delete-orphan"
+    )
+
+
+class StudentPayment(Base):
+    """Links an existing income Transaction to the Enrollment (and therefore
+    Student) it was identified as paying for. Attribution only — no
+    invoice/amount-due tracking, per Lucky's call to keep this a matcher,
+    not a billing system."""
+    __tablename__ = "student_payments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    enrollment_id: Mapped[int] = mapped_column(Integer, ForeignKey("enrollments.id", ondelete="CASCADE"))
+    transaction_id: Mapped[int] = mapped_column(Integer, ForeignKey("transactions.id", ondelete="CASCADE"), unique=True)  # a transaction can only ever belong to one student
+    match_method: Mapped[str] = mapped_column(String(20))  # manual (recorded) | linked | exact_code | name_match
+    payment_type: Mapped[str] = mapped_column(String(30))  # PaymentType.key
+    charge_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("charges.id"), nullable=True)  # which charge this money was recorded against
+    # set when the money is the whole family's; enrollment_id is then just one member's
+    family_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("families.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    enrollment: Mapped["Enrollment"] = relationship("Enrollment", back_populates="payments")
+    transaction: Mapped["Transaction"] = relationship("Transaction")
+
+
+class Family(Base):
+    """Students whose parent pays for them together. `prefix` and the id make
+    up the family's payment code, so renaming never changes it."""
+    __tablename__ = "families"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    prefix: Mapped[str] = mapped_column(String(4))
+    guardian_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    guardian_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    members: Mapped[list["FamilyMember"]] = relationship(
+        "FamilyMember", cascade="all, delete-orphan", order_by="FamilyMember.position"
+    )
+
+
+class FamilyMember(Base):
+    """A student's place in a family; `position` is the order they are paid in."""
+    __tablename__ = "family_members"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    family_id: Mapped[int] = mapped_column(Integer, ForeignKey("families.id", ondelete="CASCADE"), index=True)
+    student_id: Mapped[int] = mapped_column(Integer, ForeignKey("students.id", ondelete="CASCADE"), unique=True)
+    position: Mapped[int] = mapped_column(Integer)
+
+    student: Mapped["Student"] = relationship("Student")
+
+
+class RejectedMatch(Base):
+    """A match a person undid, so Auto-Match doesn't make it again."""
+    __tablename__ = "rejected_matches"
+
+    transaction_id: Mapped[int] = mapped_column(Integer, ForeignKey("transactions.id", ondelete="CASCADE"), primary_key=True)
+    enrollment_id: Mapped[int] = mapped_column(Integer, ForeignKey("enrollments.id", ondelete="CASCADE"), primary_key=True)
 
 
 class InventoryItem(Base):
@@ -587,3 +754,62 @@ class IdempotencyKey(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     key: Mapped[str] = mapped_column(String(100), unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class ChartAccount(Base):
+    """One account of the Chart of Accounts (imported from CSV). Only accounts with no
+    children (`is_postable`) can receive transactions."""
+    __tablename__ = "chart_accounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    code: Mapped[str] = mapped_column(String(30), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(300))
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    level: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    parent_code: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    category: Mapped[str] = mapped_column(String(20))              # Assets | Liabilities | Equity | Income | Expenses
+    statement_type: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    statement_section: Mapped[str] = mapped_column(String(120))
+    normal_balance: Mapped[str] = mapped_column(String(10))        # Debit | Credit
+    cash_flow_category: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    fsli: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    scope: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="Active")
+    is_postable: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class AccountMapping(Base):
+    """Which chart account a transaction category posts to, per direction (income / expense)."""
+    __tablename__ = "account_mappings"
+    __table_args__ = (UniqueConstraint("category", "tx_type", name="uq_account_mapping_category_type"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    category: Mapped[str] = mapped_column(String(100))
+    tx_type: Mapped[str] = mapped_column(String(10))               # income | expense
+    account_code: Mapped[str] = mapped_column(String(30))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class PayrollReconciliation(Base):
+    """The payroll schedule last reconciled for a month, kept for reference. Only the schedule is stored
+    (rows as JSON); the comparison with the bank and the staff directory is recomputed whenever it is opened."""
+    __tablename__ = "payroll_reconciliations"
+    __table_args__ = (UniqueConstraint("period_year", "period_month", name="uq_payroll_reconciliation_period"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    period_year: Mapped[int] = mapped_column(Integer)
+    period_month: Mapped[int] = mapped_column(Integer)
+    schedule_json: Mapped[str] = mapped_column(Text)   # {"rows": [...], "skipped": [...], "notes": [...]}
+    saved_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class SystemLog(Base):
+    """Server warnings and errors (see utils/system_log.py)."""
+    __tablename__ = "system_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    level: Mapped[str] = mapped_column(String(10))
+    source: Mapped[str] = mapped_column(String(100))
+    message: Mapped[str] = mapped_column(Text)
+    detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

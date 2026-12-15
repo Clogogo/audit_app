@@ -18,6 +18,7 @@ TEST_DB_PATH = Path(__file__).resolve().parent / "test.db"
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{TEST_DB_PATH}")
 os.environ.setdefault("SECRET_KEY", "test-secret-key")
 os.environ.setdefault("OPENROUTER_API_KEY", "test-key-not-real")
+os.environ.setdefault("ENABLE_AI_CATEGORIZATION", "false")   # no AI/network calls in tests unless a test turns it on
 os.environ.setdefault("MAILEROO_API_KEY", "test-key-not-real")
 os.environ.setdefault("MAILEROO_FROM_EMAIL", "noreply@test.maileroo.org")
 
@@ -25,7 +26,7 @@ import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import patch
 
-from database import Base, SessionLocal, engine, initialize_database, _seed_bonus_types
+from database import Base, SessionLocal, engine, initialize_database, _seed_bonus_types, _seed_classes, _seed_payment_types
 from main import app
 from models import Permission, Role, User
 from utils.auth import get_current_user, hash_password
@@ -90,6 +91,8 @@ def _clean_tables():
         for table in reversed(Base.metadata.sorted_tables):
             connection.execute(table.delete())
     _seed_bonus_types()
+    _seed_classes()
+    _seed_payment_types()
 
 
 @pytest.fixture
