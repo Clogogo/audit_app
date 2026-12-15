@@ -407,6 +407,7 @@ export interface BankPaymentCandidate {
 }
 
 export interface AuditLogEntry {
+  entity_name?: string | null;
   id: number;
   entity_type: string;
   entity_id: number;

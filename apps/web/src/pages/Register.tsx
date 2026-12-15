@@ -30,8 +30,8 @@ export function Register() {
 
     try {
       await register(email, password, fullName);
-      notify.success('🎉 Account created successfully! Welcome aboard!');
-      navigate('/');
+      notify.success('Account created. You can sign in once an administrator enables it.');
+      navigate('/login');
     } catch (err: any) {
       // Handle validation errors from FastAPI/Pydantic
       if (err.response?.data?.detail) {

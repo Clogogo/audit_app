@@ -376,6 +376,7 @@ class AuditLogOut(BaseModel):
     old_values: Optional[Any]
     new_values: Optional[Any]
     timestamp: datetime
+    entity_name: Optional[str] = None  # who, for "user" entries
 
     model_config = {"from_attributes": True}
 
