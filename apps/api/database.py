@@ -417,25 +417,43 @@ def _seed_bonus_types() -> None:
 _CLASS_SEEDS = [
     ("PS", "Pre-School"), ("K", "Kindergarten"),
     ("N1", "Nursery 1"), ("N2", "Nursery 2"),
-    ("P1", "Primary 1"), ("P2", "Primary 2"), ("P3", "Primary 3"),
-    ("P4", "Primary 4"), ("P5", "Primary 5"), ("P6", "Primary 6"),
+    ("B1", "Basic 1"), ("B2", "Basic 2"), ("B3", "Basic 3"),
+    ("B4", "Basic 4"), ("B5", "Basic 5"), ("B6", "Basic 6"),
     ("J1", "JSS 1"), ("J2", "JSS 2"), ("J3", "JSS 3"),
     ("S1", "SSS 1"), ("S2", "SSS 2"), ("S3", "SSS 3"),
 ]
 
 
 def _seed_classes() -> None:
-    """One-time seed of the classes admins used to have hardcoded — same
-    idempotent shape as _seed_bonus_types(). Admins can rename, retire or
-    add classes afterward via the Classes CRUD endpoints."""
+    """Fills an empty class list. Admins can rename, re-code, retire or add
+    classes afterward, so a list with anything in it is not topped up."""
     from models import Class
 
     with SessionLocal() as session:
-        existing_codes = {c.code for c in session.query(Class).all()}
-        for code, name in _CLASS_SEEDS:
-            if code not in existing_codes:
-                session.add(Class(code=code, name=name))
+        if session.query(Class).first() is None:
+            session.add_all([Class(code=code, name=name) for code, name in _CLASS_SEEDS])
+        else:
+            _rename_primary_to_basic(session)
         session.commit()
+
+
+def _rename_primary_to_basic(session) -> None:
+    """The school calls Primary 1-6 "Basic". The code follows too where nothing
+    refers to it yet; otherwise it has to stay."""
+    from models import Class, Family, LibraryBook
+    from utils.student_codes import class_codes_in_use
+
+    used = class_codes_in_use(session) | {prefix for (prefix,) in session.query(Family.prefix)}
+    used |= {code for (code,) in session.query(Class.code)}
+    for n in range(1, 7):
+        old, new = f"Primary {n}", f"Basic {n}"
+        klass = session.query(Class).filter(Class.code == f"P{n}", Class.name == old).first()
+        if not klass:
+            continue
+        klass.name = new
+        if f"P{n}" not in class_codes_in_use(session) and f"B{n}" not in used:
+            klass.code = f"B{n}"
+        session.query(LibraryBook).filter(LibraryBook.class_level == old).update({"class_level": new})
 
 
 _PAYMENT_TYPE_SEEDS = [

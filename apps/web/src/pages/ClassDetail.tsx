@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Pencil, Plus, UserPlus } from 'lucide-react';
 import type { EnrollmentForTerm, Student } from '../api/types';
 import { ChargeDialog } from '../components/enrollment/ChargeDialog';
@@ -16,6 +16,7 @@ import { Card, CardContent } from '../components/ui/card';
 /** One class and its students; `unenrolled` lists those with no class this term. */
 export function ClassDetail() {
   const { code = '' } = useParams();
+  const navigate = useNavigate();
   const [params] = useSearchParams();
   const { ready, terms, term, termId, setTermId, termError } = useTerms();
   const { classes, charges, students, roster, types, teachers, loading, error, setError, load } = useClassData(termId, ready);
@@ -161,7 +162,11 @@ export function ClassDetail() {
           types={types}
           teachers={teachers}
           onClose={() => setEditingClass(false)}
-          onSaved={() => { setEditingClass(false); load(); }}
+          onSaved={(saved) => {
+            setEditingClass(false);
+            if (saved !== code) navigate(`/enrollment/classes/${saved}`, { replace: true });
+            load();
+          }}
         />
       )}
       {editingStudent && (

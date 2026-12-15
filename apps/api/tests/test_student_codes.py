@@ -90,7 +90,7 @@ def test_serial_numbers_reset_for_a_new_academic_year(db_session):
 @pytest.mark.parametrize("class_code,academic_year,term_number,serial,expected", [
     ("N1", 2026, 1, 26, "MLS/N1/26-126"),
     ("N2", 2026, 2, 27, "MLS/N2/26-227"),
-    ("P6", 2026, 3, 5, "MLS/P6/26-305"),
+    ("B6", 2026, 3, 5, "MLS/B6/26-305"),
     ("J1", 2025, 1, 100, "MLS/J1/25-1100"),
 ])
 def test_generate_payment_reference_matches_agreed_format(class_code, academic_year, term_number, serial, expected):
@@ -100,7 +100,7 @@ def test_generate_payment_reference_matches_agreed_format(class_code, academic_y
 @pytest.mark.parametrize("code,expected", [
     ("MLS/N1/26-126", ("N1", 2026, 1, 26)),
     ("MLS/N2/26-227", ("N2", 2026, 2, 27)),
-    ("MLS/P6/26-305", ("P6", 2026, 3, 5)),
+    ("MLS/B6/26-305", ("B6", 2026, 3, 5)),
     ("MLS/J1/25-1100", ("J1", 2025, 1, 100)),
     ("MLS/PS/26-112", ("PS", 2026, 1, 12)),
     ("MLS/K/26-205", ("K", 2026, 2, 5)),

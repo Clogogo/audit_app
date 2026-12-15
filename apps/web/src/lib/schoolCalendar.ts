@@ -73,7 +73,7 @@ export const ACTIVITIES: Readonly<Record<string, string>> = {
   '2027-06-28': 'BECE ends*',
   '2027-07-15': 'World Youth Skills Day',
   '2027-07-23': 'Third term ends',
-  '2027-08-09': 'Primary 6 placement into junior secondary*',
+  '2027-08-09': 'Basic 6 placement into junior secondary*',
   '2027-08-28': 'Flagship school screening test*',
   '2027-09-13': 'Resumption: 2027/2028 session',
 };

@@ -1,12 +1,18 @@
 """Tests for the Classes CRUD API — classes are no longer hardcoded, so
 admins can add/rename/retire them. Reuses the "transactions" permission, same as students.py."""
+from datetime import date
+
+import pytest
+
+from database import _seed_classes
+from models import Charge, Class, Enrollment, LibraryBook, Student, Term, Transaction
 
 
 def test_classes_are_pre_seeded(client):
     resp = client.get("/classes/")
     assert resp.status_code == 200, resp.text
     codes = {c["code"] for c in resp.json()}
-    assert {"PS", "N1", "P1", "S3"} <= codes
+    assert {"PS", "N1", "B1", "S3"} <= codes
 
 
 def test_create_class(client):
@@ -109,7 +115,7 @@ def test_cannot_remove_another_classes_payment_or_one_with_money(client, db_sess
     classes = {c["code"]: c["id"] for c in client.get("/classes/").json()}
     charge = client.post("/charges/", json={**BOOKS, "term_id": term.id, "class_code": "N1"}).json()
     body = {"name": "x", "is_active": True, "remove_charge_ids": [charge["id"]]}
-    assert client.patch(f"/classes/{classes['P1']}", json=body).status_code == 400
+    assert client.patch(f"/classes/{classes['B1']}", json=body).status_code == 400
 
     owed = _owed(client, term, "N1")
     row = client.get("/students/enrollments", params={"term_id": term.id}).json()[0]
@@ -160,3 +166,73 @@ def test_deleting_the_staff_member_clears_the_class_teacher(client, db_session):
     assert client.delete(f"/staff-directory/{member.id}").status_code == 204
     klass = next(c for c in client.get("/classes/").json() if c["code"] == "X1")
     assert klass["teacher_id"] is None
+
+
+def _new_class(client, code="X1"):
+    return client.post("/classes/", json={"code": code, "name": "Extra Class"}).json()
+
+
+def _recode(client, class_id, code):
+    return client.patch(f"/classes/{class_id}", json={"name": "Extra Class", "is_active": True, "code": code})
+
+
+def _listed(client, class_id):
+    return next(c for c in client.get("/classes/").json() if c["id"] == class_id)
+
+
+def test_an_unused_class_code_can_be_changed(client):
+    created = _new_class(client)
+
+    resp = _recode(client, created["id"], "X2")
+
+    assert resp.status_code == 200, resp.text
+    assert (resp.json()["code"], resp.json()["code_locked"]) == ("X2", False)
+
+
+def test_a_code_cannot_change_to_one_another_class_has(client):
+    created = _new_class(client)
+
+    assert _recode(client, created["id"], "B1").status_code == 400
+
+
+@pytest.mark.parametrize("use", ["student", "payment", "bank record"])
+def test_a_class_code_in_use_is_locked(client, db_session, use):
+    created = _new_class(client)
+    term = Term(name="Term", term_number=1, academic_year=2026, start_date=date(2026, 1, 1), end_date=date(2026, 4, 1))
+    student = Student(name="Jane Doe")
+    db_session.add_all([term, student])
+    db_session.commit()
+    if use == "student":
+        db_session.add(Enrollment(student_id=student.id, term_id=term.id, class_code="X1", serial_number=1))
+    elif use == "payment":
+        db_session.add(Charge(name="Books", amount=500, payment_type="book_money", term_id=term.id, class_code="X1"))
+    else:
+        db_session.add(Transaction(type="income", amount=500, category="School Fee", date=date(2026, 2, 1), description="TRF mls/x1/26-101 fees"))
+    db_session.commit()
+
+    resp = _recode(client, created["id"], "X2")
+
+    assert resp.status_code == 400, resp.text
+    assert "used by" in resp.json()["detail"]
+    assert _listed(client, created["id"])["code_locked"] is True
+
+
+def test_primary_classes_are_renamed_to_basic(db_session):
+    db_session.query(Class).delete()
+    db_session.add_all([
+        Class(code="P1", name="Primary 1"), Class(code="P2", name="Primary 2"), Class(code="P3", name="Lions"),
+        LibraryBook(title="Maths", class_level="Primary 2", copies=1),
+    ])
+    student = Student(name="Jane Doe")
+    term = Term(name="Term", term_number=1, academic_year=2026, start_date=date(2026, 1, 1), end_date=date(2026, 4, 1))
+    db_session.add_all([student, term])
+    db_session.commit()
+    db_session.add(Enrollment(student_id=student.id, term_id=term.id, class_code="P2", serial_number=1))
+    db_session.commit()
+
+    _seed_classes()
+    db_session.expire_all()
+
+    # P2 has a student, so only its name changes; an edited class list is not refilled
+    assert sorted((c.code, c.name) for c in db_session.query(Class)) == [("B1", "Basic 1"), ("P2", "Basic 2"), ("P3", "Lions")]
+    assert db_session.query(LibraryBook).one().class_level == "Basic 2"

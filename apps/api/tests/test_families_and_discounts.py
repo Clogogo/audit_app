@@ -73,7 +73,7 @@ def test_no_discount_is_the_default_and_removes_a_discount(client, db_session):
 def test_a_discount_over_a_hundred_percent_or_on_anothers_fee_is_refused(client, db_session):
     term = _make_term(db_session)
     _, enrollment = _enrol(client, term)
-    other = _fee(client, term, 5000, class_code="P1")
+    other = _fee(client, term, 5000, class_code="B1")
 
     assert _discount(client, enrollment, "percent", 101, _fee(client, term, 100)).status_code == 422
     assert _discount(client, enrollment, "percent", 50, other).status_code == 400

@@ -97,7 +97,7 @@ def test_needs_the_inventory_permission(anon_client):
 
 def test_classes_to_choose_from_are_the_active_ones_in_school_order(client, db_session):
     db_session.query(Class).delete()
-    db_session.add_all([Class(code="P1", name="Primary 1"), Class(code="J1", name="JSS 1"), Class(code="OLD", name="Closed", is_active=False)])
+    db_session.add_all([Class(code="B1", name="Basic 1"), Class(code="J1", name="JSS 1"), Class(code="OLD", name="Closed", is_active=False)])
     db_session.commit()
 
-    assert client.get("/library/classes").json() == ["Primary 1", "JSS 1"]
+    assert client.get("/library/classes").json() == ["Basic 1", "JSS 1"]
