@@ -2,8 +2,7 @@
 Bank statement import: CSV, Excel, PDF
 
 Parsing and categorization are fully deterministic (pandas + pdfplumber +
-keyword rules) and require no AI. An optional AI categorization pass can be
-enabled for residual "Other" rows via ENABLE_AI_CATEGORIZATION=true.
+keyword rules). No AI is involved.
 """
 import json
 import logging
@@ -13,7 +12,6 @@ from pathlib import Path
 from typing import Optional
 
 import pandas as pd
-from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from utils.auth import require_permission
 from sqlalchemy import func
@@ -21,8 +19,8 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from utils.uploads import read_limited
-from models import AuditLog, BankAccount, BankStatement, BankTransaction, Transaction
-from parsers.category_suggester import ai_suggest_categories_batch, suggest_category_keyword, is_self_transfer
+from models import AuditLog, BankAccount, BankStatement, BankTransaction, SchoolProfile, Transaction
+from parsers.category_suggester import suggest_category_keyword, is_self_transfer, is_from_own_account, is_to_unregistered_account
 from utils import get_or_404, AuditLogger, TransactionQueryBuilder
 from parsers.file_parsers import detect_file_type, parse_csv, parse_excel, parse_pdf
 from parsers.statement_summary import extract_summary
@@ -246,22 +244,35 @@ async def upload_bank_statement(
         raise HTTPException(422, error_msg)
 
     # ── Category & type suggestions ──────────────────────────────────────────
-    # Pass 1: deterministic keyword rules — handles the vast majority of common
+    # Deterministic keyword rules — handles the vast majority of common
     # Nigerian statement descriptions with no AI/network dependency.
     # Self-transfers (movements between the holder's own accounts) are forced to
     # type=transfer so they're excluded from income/expense and not double-counted.
+    accounts = db.query(BankAccount).all()
+    own_names = [a.account_holder_name for a in accounts if a.account_holder_name]
+    own_names += [name for (name,) in db.query(SchoolProfile.name)]
+    # People whose money into the school is its own (e.g. the director), comma-separated.
+    senders = os.getenv("OWN_SENDER_NAMES", "").split(",")
+
+    others = [(a.bank_name, a.account_number) for a in accounts
+              if a.bank_name.lower() != bank_name.lower()]
+
     for r in rows:
-        if is_self_transfer(r["description"], account_holder_name):
+        if is_to_unregistered_account(r["description"], own_names, others):
+            category, stype = suggest_category_keyword(r["description"], r["transaction_type"])
+            r["suggested_category"] = "Other" if stype == "transfer" else category
+            r["suggested_type"] = "expense"
+            continue
+        from_own = is_from_own_account(r["description"], own_names, senders)
+        # Money from our own account is only not a transfer when it is a loan.
+        is_loan = from_own and "loan" in r["description"].lower()
+        if not is_loan and (from_own or is_self_transfer(r["description"], account_holder_name)):
             r["suggested_category"] = "Internal Transfer"
             r["suggested_type"] = "transfer"
         else:
             cat, stype = suggest_category_keyword(r["description"], r["transaction_type"])
             r["suggested_category"] = cat
             r["suggested_type"] = stype
-
-    # Pass 2 (optional): AI refinement for rows still marked "Other".
-    # No-op unless ENABLE_AI_CATEGORIZATION=true, so upload stays AI-free by default.
-    rows = await run_in_threadpool(ai_suggest_categories_batch, rows)   # blocking AI calls: keep the event loop free
 
     # Find or create bank account
     from sqlalchemy import func
@@ -847,7 +858,7 @@ def _is_intra_account_transfer(t: Transaction) -> bool:
     if t.type != "transfer":
         return False
 
-    keywords = ["owealth", "auto-save", "auto save", "savings wallet", "vault", "pocket"]
+    keywords = ["owealth", "withdrawal and payment", "auto-save", "auto save", "savings wallet", "vault", "pocket"]
     text = (t.description + " " + (t.vendor or "")).lower()
     return any(keyword in text for keyword in keywords)
 

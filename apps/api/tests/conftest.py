@@ -19,7 +19,6 @@ os.environ.setdefault("DATABASE_URL", f"sqlite:///{TEST_DB_PATH}")
 os.environ.setdefault("SECRET_KEY", "test-secret-key")
 os.environ.setdefault("OPENROUTER_API_KEY", "test-key-not-real")
 os.environ.setdefault("ENABLE_SYSTEM_LOG", "false")   # its writer thread would contend with other tests; test_system_log turns it on
-os.environ.setdefault("ENABLE_AI_CATEGORIZATION", "false")   # no AI/network calls in tests unless a test turns it on
 os.environ.setdefault("MAILEROO_API_KEY", "test-key-not-real")
 os.environ.setdefault("MAILEROO_FROM_EMAIL", "noreply@test.maileroo.org")
 

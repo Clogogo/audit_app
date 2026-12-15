@@ -1,38 +1,18 @@
 """
 Category and Type Suggestion
-Smart categorization for Nigerian bank statements.
-
-Keyword rules run first. An AI pass then suggests a category for the residual
-"Other" rows during import (on by default; set ENABLE_AI_CATEGORIZATION=false to
-turn it off). It never blocks an import: any AI failure leaves the row as "Other".
+Keyword rules for Nigerian bank statements. Import makes no AI or network calls:
+a row no rule covers stays "Other" for the user to set.
 """
-import json
-import logging
-import os
 import re
-import time
 from typing import List, Tuple
 
-from utils.account_suggestions import EXPENSE as _EXPENSE_CATEGORIES, INCOME as _INCOME_CATEGORIES
-
-logger = logging.getLogger(__name__)
-
-
-def ai_categorization_enabled() -> bool:
-    """
-    Whether the optional AI categorization pass is enabled.
-
-    On by default; ENABLE_AI_CATEGORIZATION=false turns it off (offline use, tests).
-    """
-    return os.getenv("ENABLE_AI_CATEGORIZATION", "true").strip().lower() in (
-        "1", "true", "yes", "on",
-    )
 
 # ── Keyword Patterns ──────────────────────────────────────────────────────────
 
 TRANSFER_KEYWORDS = [
     "auto-save to owealth", "auto save to owealth",
-    "owealth withdrawal", "owealth balance",
+    "owealth withdrawal", "owealth deposit", "owealth balance",
+    "withdrawal and payment",  # OPay savings sheet: money between wallet and OWealth
     "own account transfer", "own-account transfer",
     "own account",  # catches "Transfer to X - own account" style descriptions
     "inter-account", "internal transfer", "self transfer",
@@ -48,8 +28,7 @@ INCOME_KEYWORD_MAP: List[Tuple[str, List[str]]] = [
                     "credit facility", "overdraft credit"]),
     ("Fund from Director", ["fund from director", "funds from director",
                     "from director", "director fund", "director funding",
-                    "directors fund", "director's fund", "proprietor fund",
-                    "from proprietor", "proprietress fund", "from proprietress"]),
+                    "directors fund", "director's fund"]),
     ("Investment", ["interest earn", "owealth interest", "investment income", "dividend",
                     "fixed deposit return", "savings interest", "interest credit",
                     "treasury", "lien release", "yield"]),
@@ -228,49 +207,31 @@ NEUTRAL_KEYWORD_MAP: List[Tuple[str, List[str]]] = [
     ("Internal Transfer",   ["auto-save", "owealth"]),
 ]
 
-# All categories the system recognises (formal expense chart + income + system).
-VALID_CATEGORIES = {
-    # Income
-    "School Fees", "Exam", "Stationery", "Books", "Uniform", "Software",
-    "Fund from Director", "Director's Loan", "Freelance", "Investment", "Business", "Loans",
-    "Gift", "Refund",
-    # Expense — formal chart of accounts
-    "Salary and Wages", "IOU (Advance Salary)", "Employee Benefit Expenses",
-    "Directors Emoluments", "Directors Expenses", "Staff Allowances",
-    "Staff Loan Written Off", "Staff Gratuity", "Pension and Gratuity",
-    "Other Staff & Related Cost",
-    "Depreciation", "Amortisation of Intangible Assets",
-    "Government and Regulatory Costs", "Bad Debt Written Off", "Interest Expense",
-    "Bank Charges", "Audit Fees", "Other Professional Fees", "AMCON Charges",
-    "Realized Foreign Exchange Loss", "Fines", "Penalties",
-    "Other Statutory Charges & Levies", "Licences & Leases Charges", "Permits",
-    "Rates", "Royalties", "Advertisement & Promotion", "Corporate Promotion",
-    "Public Relation", "Publication Cost", "Newspaper & Periodicals",
-    "Trade Fairs & Exhibitions", "Sponsorship", "Corporate Social Responsibilities",
-    "Donations", "Rent & Rates", "Rooms/Accommodation Cost", "Head Office Cost",
-    "Electricity & Power", "Utilities", "Internet Cost", "Telephone", "Postages",
-    "Fuel Expenses", "AGO-Diesel", "PMS", "Generator Expenses",
-    "Repairs and Maintenance", "Security Expenses", "Cleaning & Janitorial Services",
-    "Health, Safety and Environmental Expenses", "Medical Expenses",
-    "Entertainment Expenses", "Stationeries Expenses", "Software Maintenance",
-    "Website Design & Maintenance", "Subscription & Dues", "Service Charge",
-    "Training and Development", "Research Cost", "Outsourcing Services Expenses",
-    "Selling & Distribution Expenses", "Freight & Transport Expenses",
-    "Transport of Supplies", "Travel Expenses",
-    "Loss on Sale of Property, Plant and Equipment", "Capital Project",
-    # System
-    "Internal Transfer", "Other",
-}
-
-# Own-account patterns that legitimately warrant type=transfer
-OWN_ACCOUNT_PATTERNS = [
-    "own account", "inter-account", "owealth", "auto-save",
-    "wallet to wallet", "wallet transfer", "self transfer",
-    "internal transfer",
-]
 
 
 # ── Self-transfer detection ───────────────────────────────────────────────────
+
+def _core_name(name: str) -> str:
+    """A holder name without company suffixes and punctuation."""
+    core = re.sub(
+        r"\b(ltd|limited|plc|enterprises?|nig|nigeria|int'?l|international)\b",
+        " ", name.lower(),
+    )
+    core = re.sub(r"[^a-z0-9 ]", " ", core)
+    return re.sub(r"\s+", " ", core).strip()
+
+
+def is_from_own_account(description: str, own_names: list[str], sender_names: list[str] = ()) -> bool:
+    """True for "Transfer from/to <one of our names> | …", or money coming from
+    one of sender_names. The name must directly follow "from"/"to", so a parent
+    paying "TO <school>" doesn't match."""
+    party = re.sub(r"[^a-z0-9 ]", " ", description.split("|")[0].lower())
+    party = re.sub(r"\s+", " ", party).strip()
+    starts = [f"transfer {word} {core}"
+              for word, names in (("from", [*own_names, *sender_names]), ("to", own_names))
+              for core in map(_core_name, names) if len(core) >= 5]
+    return party.startswith(tuple(starts))
+
 
 def is_self_transfer(description: str, account_holder_name: str | None) -> bool:
     """
@@ -302,13 +263,7 @@ def is_self_transfer(description: str, account_holder_name: str | None) -> bool:
     if not account_holder_name:
         return False
 
-    # Core of the holder name (drop company suffixes & punctuation)
-    core = re.sub(
-        r"\b(ltd|limited|plc|enterprises?|nig|nigeria|int'?l|international)\b",
-        " ", account_holder_name.lower(),
-    )
-    core = re.sub(r"[^a-z0-9 ]", " ", core)
-    core = re.sub(r"\s+", " ", core).strip()
+    core = _core_name(account_holder_name)
     if len(core) < 5 or core not in flat:
         return False
 
@@ -336,6 +291,31 @@ def is_self_transfer(description: str, account_holder_name: str | None) -> bool:
     return False
 
 
+def is_to_unregistered_account(description: str, own_names: list[str],
+                               accounts: list[tuple[str, str | None]]) -> bool:
+    """True for "Transfer to <our name> | <bank> | <number>" when that account
+    isn't registered in the app: the money has left the books, so it is an
+    expense. accounts is (bank_name, account_number); one with no number on
+    file is matched by bank alone."""
+    parts = [p.strip() for p in description.split("|")]
+    if len(parts) < 3 or not parts[0].lower().startswith("transfer to "):
+        return False
+    if not is_from_own_account(parts[0], own_names):
+        return False
+    bank = re.sub(r"[^a-z]", "", parts[1].lower())
+    number = re.sub(r"[^0-9*]", "", parts[2])   # may be masked: 704****111
+
+    def registered(bank_name: str, account_number: str | None) -> bool:
+        digits = re.sub(r"\D", "", account_number or "")
+        if digits and number:
+            shown = number.split("*")
+            return digits.endswith(shown[-1]) and (len(shown) == 1 or digits.startswith(shown[0]))
+        name = re.sub(r"[^a-z]", "", bank_name.lower())
+        return bool(bank and name) and (name.startswith(bank) or bank.startswith(name))
+
+    return not any(registered(*a) for a in accounts)
+
+
 # ── Suggestion Functions ──────────────────────────────────────────────────────
 
 def _keyword_matches(desc: str, pattern: str) -> bool:
@@ -356,6 +336,12 @@ def _keyword_matches(desc: str, pattern: str) -> bool:
     # still match a singular keyword without falling back to substring
     # containment (which is what let "loan" match inside unrelated names).
     return re.search(rf"\b{re.escape(pattern)}s?\b", desc) is not None
+
+
+# "July Payment", "NOV payment", "January 2026 salary payment" ("Novermber" is how it often gets typed).
+_MONTH_PAYMENT = re.compile(
+    r"\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?"
+    r"|oct(ober)?|nov(e(r)?mber)?|dec(ember)?)\.?\s+(20\d\d\s+)?(salary\s+)?payment\b")
 
 
 def suggest_category_keyword(description: str, tx_type: str) -> Tuple[str, str]:
@@ -385,7 +371,10 @@ def suggest_category_keyword(description: str, tx_type: str) -> Tuple[str, str]:
 
     # 3. Neutral categories
     for cat, patterns in NEUTRAL_KEYWORD_MAP:
-        if any(_keyword_matches(desc, p) for p in patterns):
+        # Money going out for a named month is a salary, unless it is a loan.
+        monthly_pay = (cat == "Salary and Wages" and tx_type == "debit"
+                       and "loan" not in desc and _MONTH_PAYMENT.search(desc))
+        if monthly_pay or any(_keyword_matches(desc, p) for p in patterns):
             return cat, default_type
 
     # 4. Default: credit transactions are School Fees (this is a school account)
@@ -393,116 +382,3 @@ def suggest_category_keyword(description: str, tx_type: str) -> Tuple[str, str]:
         return "School Fees", "income"
 
     return "Other", default_type
-
-
-AI_BATCH = 20
-AI_BUDGET_SECONDS = 120   # an upload waits on this; rows left over simply stay "Other"
-AI_MAX_TOKENS = 3000      # free reasoning models spend much of the budget thinking
-
-
-def ai_suggest_categories_batch(rows: list[dict]) -> list[dict]:
-    """Run the AI over the "Other" rows a small batch at a time, within a time budget (updates rows in place)."""
-    if not ai_categorization_enabled():
-        return rows
-    undecided = [r for r in rows if r.get("suggested_category") == "Other"]
-    deadline = time.monotonic() + AI_BUDGET_SECONDS
-    for start in range(0, len(undecided), AI_BATCH):
-        if time.monotonic() > deadline:
-            break
-        _ai_suggest_chunk(undecided[start:start + AI_BATCH])
-    return rows
-
-
-def _ai_suggest_chunk(rows: list[dict]) -> list[dict]:
-    """
-    For rows whose keyword-based category is still "Other", ask the AI to
-    suggest a category and type in a single batch request.
-
-    Returns the same rows list with 'suggested_category' and 'suggested_type'
-    updated where the AI provided a confident answer.
-    Falls back silently on any AI failure.
-
-    No-op unless ENABLE_AI_CATEGORIZATION is set — by default the keyword pass
-    is the only categorizer and statement upload makes no AI/network calls.
-    """
-    if not ai_categorization_enabled():
-        return rows
-
-    import ai_worker
-
-    # Only send rows where we don't already have a specific category
-    undecided_idx = [
-        i for i, r in enumerate(rows) if r.get("suggested_category") == "Other"
-    ]
-    if not undecided_idx:
-        return rows
-
-    items = [
-        {"i": i, "desc": rows[i]["description"], "dir": rows[i]["transaction_type"]}
-        for i in undecided_idx
-    ]
-
-    prompt = (
-        "You are a Nigerian bank statement categorizer.\n"
-        "For each transaction below, return ONLY a JSON array with objects:\n"
-        '  {"i": <index>, "category": "<category>", "type": "<expense|income|transfer>"}\n\n'
-        "Valid categories (use EXACTLY one of these names, nothing else): "
-        + ", ".join(sorted(VALID_CATEGORIES - {"Other"}))
-        + ", Other\n\n"
-        "Rules:\n"
-        "- 'salary', 'payroll', 'wages' paid out → Salary and Wages / expense\n"
-        "- 'electricity', 'nepa', 'prepaid meter' → Electricity & Power / expense\n"
-        "- 'airtime', 'mtn', 'glo', 'airtel' → Telephone / expense; 'internet', 'data bundle' → Internet Cost / expense\n"
-        "- 'fuel', 'petrol', 'diesel' → Fuel Expenses / expense; 'uber', 'bolt', 'fare', 'transport' → Travel Expenses / expense\n"
-        "- 'auto-save', 'owealth', 'own account', 'inter-account', 'wallet transfer' → Internal Transfer / transfer\n"
-        "- 'refund', 'reversal' → Refund / income\n"
-        "- 'bank charge', 'stamp duty', 'commission' → Bank Charges / expense\n"
-        "- 'loan repayment', 'loan deduction', 'debt repayment', 'advance repayment' → Loans / expense\n"
-        "- 'loan received', 'loan disbursement', 'credit facility', 'loan credit' → Loans / income\n"
-        "- 'school fees', 'school fee', 'tuition fee', 'sch fees' → School Fees\n"
-        "- 'Transfer from PERSON_NAME' or 'Received from PERSON_NAME' = School Fees / income (payment received from student/parent)\n"
-        "- Debits (dir=debit) are usually expenses; credits (dir=credit) are usually income\n"
-        "- IMPORTANT: Only use type=transfer for movements between the account owner's OWN accounts (e.g. own account, inter-account, wallet). A credit received from another person is INCOME, not transfer.\n"
-        "- Only extract data visible in the description. Do NOT guess.\n\n"
-        "Transactions:\n"
-        + json.dumps(items, ensure_ascii=False)
-        + "\n\nReturn JSON array only, no explanation:"
-    )
-
-    try:
-        raw = ai_worker._call_ai_text(prompt, AI_MAX_TOKENS)
-        raw = ai_worker._clean_json(raw)
-        arr_match = re.search(r"\[[\s\S]*\]", raw)
-        if not arr_match:
-            return rows
-
-        suggestions = json.loads(arr_match.group())
-        for s in suggestions:
-            idx = int(s.get("i", -1))
-            # Only update rows we actually asked about — prevents the AI
-            # hallucinating items for indices it was never given
-            if idx not in undecided_idx:
-                continue
-            cat = str(s.get("category", "Other")).strip()
-            typ = str(s.get("type", "")).strip().lower()
-            if typ in ("expense", "income", "transfer"):
-                # Guard: don't let AI reclassify a received-from-person credit as
-                # "transfer". Only honour type=transfer when the description clearly
-                # signals an own-account movement.
-                if typ == "transfer":
-                    desc_lower = rows[idx]["description"].lower()
-                    if not any(p in desc_lower for p in OWN_ACCOUNT_PATTERNS):
-                        # Fall back to direction-based default
-                        typ = "income" if rows[idx]["transaction_type"] == "credit" else "expense"
-            final_type = typ if typ in ("expense", "income", "transfer") else rows[idx].get("suggested_type")
-            # Validate category against known list to reject malformed values like "Bills & Utilities / expense",
-            # and it must suit the FINAL direction: an income-only one on an expense row would break its account mapping
-            allowed = {"income": _INCOME_CATEGORIES, "expense": _EXPENSE_CATEGORIES}.get(final_type)
-            if cat in VALID_CATEGORIES and cat != "Other" and (allowed is None or cat in allowed):
-                rows[idx]["suggested_category"] = cat
-            if typ in ("expense", "income", "transfer"):
-                rows[idx]["suggested_type"] = typ
-    except Exception as e:
-        logger.warning(f"AI batch categorization failed: {e}")
-
-    return rows
