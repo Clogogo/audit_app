@@ -51,9 +51,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const register = async (email: string, password: string, fullName?: string) => {
+    // No auto-login: an admin has to enable the account first.
     await apiRegister(email, password, fullName);
-    // Auto-login after registration
-    await login(email, password);
   };
 
   const logout = () => {

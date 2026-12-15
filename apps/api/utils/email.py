@@ -151,7 +151,7 @@ def send_welcome_email(to_email: str, full_name: str | None = None) -> None:
     body_html = _card(
         eyebrow="Welcome",
         heading=f"Welcome aboard, {name}",
-        body="Your FinanceAudit account is ready. You can log in any time with the email and password you chose.",
+        body="Your FinanceAudit account has been created. An administrator needs to enable it before you can log in.",
         footnote="Didn't create this account? Please contact your administrator.",
     )
     _send(to_email, "Welcome to FinanceAudit", body_html)

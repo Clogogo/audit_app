@@ -61,7 +61,7 @@ export function AuditLog() {
               <tr>
                 <th className="text-left px-4 py-3 font-medium">Timestamp</th>
                 <th className="text-left px-4 py-3 font-medium">Entity</th>
-                <th className="text-left px-4 py-3 font-medium">ID</th>
+                <th className="text-left px-4 py-3 font-medium">Record</th>
                 <th className="text-left px-4 py-3 font-medium">Action</th>
                 <th className="text-left px-4 py-3 font-medium">
                   <span className="flex items-center gap-1.5">
@@ -81,7 +81,7 @@ export function AuditLog() {
                     {new Date(e.timestamp).toLocaleString()}
                   </td>
                   <td className="px-4 py-3 capitalize">{e.entity_type.replace('_', ' ')}</td>
-                  <td className="px-4 py-3 text-muted-foreground">#{e.entity_id}</td>
+                  <td className="px-4 py-3 text-muted-foreground">{e.entity_name ?? `#${e.entity_id}`}</td>
                   <td className="px-4 py-3">
                     <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${actionColor[e.action] ?? 'bg-gray-100 text-gray-800'}`}>
                       {e.action}

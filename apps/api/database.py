@@ -370,6 +370,7 @@ def _seed_roles_and_permissions() -> None:
                 target = session.query(User).filter(User.email == bootstrap_admin_email).first()
                 if target:
                     target.role_id = admin_role.id
+                    target.is_active = True  # nobody else could enable it
                     session.commit()
 
 

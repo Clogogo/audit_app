@@ -30,7 +30,7 @@ export function Login() {
       if (err.response?.status === 401) {
         notify.error('🔒 Incorrect email or password. Please try again.');
       } else if (err.response?.status === 403) {
-        notify.error('⚠️ Your account has been deactivated. Please contact support.');
+        notify.error('⚠️ Your account is not active. Ask an administrator to enable it.');
       } else if (err.response?.data?.detail) {
         const detail = err.response.data.detail;
 

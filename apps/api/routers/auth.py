@@ -70,6 +70,7 @@ def register(request: Request, data: UserRegister, db: Session = Depends(get_db)
         email=data.email,
         hashed_password=hashed_pw,
         full_name=data.full_name,
+        is_active=False,  # until an admin enables it in User Management
     )
     db.add(new_user)
     db.flush()  # assigns new_user.id without committing yet
@@ -84,7 +85,7 @@ def register(request: Request, data: UserRegister, db: Session = Depends(get_db)
         send_welcome_email(new_user.email, new_user.full_name)
     except Exception:
         # Registration already succeeded — a failed welcome email shouldn't
-        # fail the request or block the account from being usable.
+        # fail the request.
         logger.exception("Failed to send welcome email")
 
     return new_user
@@ -127,7 +128,7 @@ def login(request: Request, credentials: UserLogin, db: Session = Depends(get_db
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account is inactive",
+            detail="Your account is not active yet. Ask an administrator to enable it.",
         )
 
     AuditLogger.log_action(db, "user", user.id, "login")

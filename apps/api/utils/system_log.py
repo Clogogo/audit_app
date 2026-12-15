@@ -43,7 +43,7 @@ class DatabaseLogHandler(logging.Handler):
             _pending.put_nowait({
                 "level": record.levelname,
                 "source": record.name[:100],
-                "message": message[:2000],
+                "message": message.replace("\x00", "")[:2000],  # Postgres refuses NUL
                 "detail": _safe_traceback(record.exc_info)[-4000:] if record.exc_info else None,
                 "timestamp": datetime.utcfromtimestamp(record.created),
             })

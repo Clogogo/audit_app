@@ -121,3 +121,12 @@ def test_server_start_is_recorded(db_session):
 
 def test_only_admins_can_read_it(client):
     assert client.get("/system-log").status_code == 403
+
+
+def test_null_characters_are_removed(admin_client, db_session):
+    admin_client.get("/no%00such")  # Postgres refuses to store NUL
+    logger.warning("a\x00b")
+
+    stored = [e.message.rsplit(" (", 1)[0] for e in entries(db_session) if e.source != "httpx"]
+
+    assert stored == ["GET /nosuch → 404", "ab"]
