@@ -380,6 +380,17 @@ class AuditLogOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class SystemLogOut(BaseModel):
+    id: int
+    level: str
+    source: str
+    message: str
+    detail: Optional[str]
+    timestamp: datetime
+
+    model_config = {"from_attributes": True}
+
+
 # ── Bank Account Reports ──────────────────────────────────────────────────────
 
 class BankAccountReportSummary(BaseModel):

@@ -801,3 +801,15 @@ class PayrollReconciliation(Base):
     period_month: Mapped[int] = mapped_column(Integer)
     schedule_json: Mapped[str] = mapped_column(Text)   # {"rows": [...], "skipped": [...], "notes": [...]}
     saved_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class SystemLog(Base):
+    """Server warnings and errors (see utils/system_log.py)."""
+    __tablename__ = "system_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    level: Mapped[str] = mapped_column(String(10))
+    source: Mapped[str] = mapped_column(String(100))
+    message: Mapped[str] = mapped_column(Text)
+    detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

@@ -1609,3 +1609,14 @@ export interface FinancialReport {
     total: Record<string, string | number> | null;
   }[];
 }
+
+export type SystemLogLevel = 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL';
+
+export interface SystemLogEntry {
+  id: number;
+  level: SystemLogLevel;
+  source: string;
+  message: string;
+  detail: string | null;
+  timestamp: string;
+}

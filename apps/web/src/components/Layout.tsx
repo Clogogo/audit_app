@@ -27,6 +27,7 @@ import {
   HandCoins,
   Banknote,
   ShieldCheck,
+  Server,
   Shield,
   Lock,
   Boxes,
@@ -66,7 +67,8 @@ const bankingSubItems = [
 ];
 
 const bottomNavItems = [
-  { to: '/audit-log', icon: ScrollText, label: 'Audit Log' },
+  { to: '/audit-log', icon: ScrollText, label: 'Audit Log', permission: 'audit_log' },
+  { to: '/system-log', icon: Server, label: 'System Log', permission: 'user_management' },
 ];
 
 const taxSubItems = [
@@ -116,7 +118,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   );
 
   const canManageUsers = hasPermission(user, 'user_management');
-  const visibleBottomNavItems = hasPermission(user, 'audit_log') ? bottomNavItems : [];
+  const visibleBottomNavItems = bottomNavItems.filter(({ permission }) => hasPermission(user, permission));
 
   const isTaxActive = location.pathname.startsWith('/tax');
   const isStaffActive = location.pathname.startsWith('/staff');
