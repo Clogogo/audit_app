@@ -813,3 +813,35 @@ class SystemLog(Base):
     message: Mapped[str] = mapped_column(Text)
     detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class LibraryBook(Base):
+    """A school textbook title and how many copies the school owns."""
+    __tablename__ = "library_books"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    subject: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    class_level: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    copies: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class BookLoan(Base):
+    """Copies held by a teacher until returned_on is set."""
+    __tablename__ = "book_loans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    book_id: Mapped[int] = mapped_column(Integer, ForeignKey("library_books.id"), index=True)
+    # The name is copied so the record survives the teacher leaving the directory.
+    staff_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("staff.id", ondelete="SET NULL"), nullable=True)
+    teacher_name: Mapped[str] = mapped_column(String(200))
+    quantity: Mapped[int] = mapped_column(Integer)
+    issued_on: Mapped[date] = mapped_column(Date)
+    returned_on: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+
+    book: Mapped["LibraryBook"] = relationship("LibraryBook")
+
+    @property
+    def book_title(self) -> str:
+        return self.book.title

@@ -1620,3 +1620,31 @@ export interface SystemLogEntry {
   detail: string | null;
   timestamp: string;
 }
+
+export interface LibraryBookInput {
+  title: string;
+  subject: string | null;
+  class_level: string | null;
+  copies: number;
+}
+
+export interface LibraryBook extends LibraryBookInput {
+  id: number;
+  on_loan: number;
+  available: number;
+}
+
+export interface BookLoan {
+  id: number;
+  book_id: number;
+  book_title: string;
+  teacher_name: string;
+  quantity: number;
+  issued_on: string;
+  returned_on: string | null;
+}
+
+export interface LibraryTeacher {
+  id: number;
+  full_name: string;
+}

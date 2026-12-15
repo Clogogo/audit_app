@@ -18,6 +18,7 @@ from utils import system_log
 
 from routers import transactions, bank_statements, bank_accounts, reconciliation, reports, audit_log, llm_bank_statements, duplicates, auth
 from routers import system_log as system_log_router
+from routers import library
 from routers import financial_reports, accounting, tax, financial_statements, assets, staff_loans, staff_directory, payroll, payroll_reconciliation, payroll_schedule, terms, school_loans, advance_payments, users, roles, inventory, school_profile, teacher_bonuses, students, classes, payment_types, charges, families
 
 system_log.install()
@@ -108,6 +109,7 @@ app.include_router(duplicates.router)
 app.include_router(reports.router)
 app.include_router(audit_log.router)
 app.include_router(system_log_router.router)
+app.include_router(library.router)
 app.include_router(tax.router)
 app.include_router(financial_statements.router)
 app.include_router(assets.router)
