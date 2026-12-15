@@ -34,10 +34,10 @@ describe('HomeRoute', () => {
     expect(screen.queryByText('dashboard-content')).not.toBeInTheDocument();
   });
 
-  it('shows the Dashboard inside the app Layout when signed in', () => {
+  it('shows the Dashboard inside the app Layout when signed in', async () => {
     vi.mocked(useAuth).mockReturnValue({ isAuthenticated: true, loading: false } as ReturnType<typeof useAuth>);
     render(<MemoryRouter><HomeRoute /></MemoryRouter>);
-    expect(screen.getByText('dashboard-content')).toBeInTheDocument();
+    expect(await screen.findByText('dashboard-content')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Sign In' })).not.toBeInTheDocument();
   });
 });

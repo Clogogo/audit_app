@@ -1,8 +1,10 @@
+import { lazy, Suspense } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { LoadingScreen } from './LoadingScreen';
 import { Landing } from '../pages/Landing';
 import { Layout } from './Layout';
-import { Dashboard } from '../pages/Dashboard';
+
+const Dashboard = lazy(() => import('../pages/Dashboard').then(m => ({ default: m.Dashboard })));
 
 // "/" is the one route that isn't strictly public or protected, it shows
 // the marketing Landing page to a signed-out visitor, or the Dashboard
@@ -18,7 +20,9 @@ export function HomeRoute() {
   if (isAuthenticated) {
     return (
       <Layout>
-        <Dashboard />
+        <Suspense fallback={<LoadingScreen />}>
+          <Dashboard />
+        </Suspense>
       </Layout>
     );
   }

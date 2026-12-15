@@ -2,6 +2,9 @@ import { StrictMode } from 'react';
 import * as ReactDOM from 'react-dom/client';
 import './styles.css';
 import App from './app/app';
+import { reloadOnStaleChunk } from './lib/staleChunk';
+
+reloadOnStaleChunk();
 
 const root = ReactDOM.createRoot(
   document.getElementById('root') as HTMLElement

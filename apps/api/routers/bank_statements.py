@@ -20,6 +20,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
+from utils.uploads import read_limited
 from models import AuditLog, BankAccount, BankStatement, BankTransaction, Transaction
 from parsers.category_suggester import ai_suggest_categories_batch, suggest_category_keyword, is_self_transfer
 from utils import get_or_404, AuditLogger, TransactionQueryBuilder
@@ -195,7 +196,7 @@ async def upload_bank_statement(
     db: Session = Depends(get_db),
 ):
     """Upload and parse a bank statement (CSV, Excel, or PDF)."""
-    contents = await file.read()
+    contents = read_limited(file)
     file_type = detect_file_type(file.content_type or "", file.filename or "")
 
     # Only save PDFs to disk (pdfplumber requires file path)

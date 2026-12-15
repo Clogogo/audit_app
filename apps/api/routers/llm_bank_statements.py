@@ -5,6 +5,7 @@ Endpoints for uploading and parsing Nigerian bank statements using Claude's visi
 import io
 import json
 import logging
+import uuid
 from datetime import date as date_type
 from collections import defaultdict
 from pathlib import Path
@@ -16,6 +17,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
+from utils.uploads import read_limited
 from models import BankStatement, BankTransaction, Transaction, AuditLog, BankAccount
 from utils.bank_match import adopt_bank_account, confirmed_earlier, held_by_statement, release_statement
 from utils.hand_recorded import flag_if_hand_recorded
@@ -48,13 +50,11 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 def _save_uploaded_file(file: UploadFile) -> str:
     """Save uploaded file and return path."""
-    file_name = file.filename or "statement.pdf"
-    file_path = UPLOAD_DIR / "bank_statements" / file_name
-
+    contents = read_limited(file)
+    # Never the client's filename: "../" in it would write outside the folder.
+    file_path = UPLOAD_DIR / "bank_statements" / f"{uuid.uuid4().hex}.pdf"
     file_path.parent.mkdir(parents=True, exist_ok=True)
-
-    with open(file_path, "wb") as f:
-        f.write(file.file.read())
+    file_path.write_bytes(contents)
 
     logger.info(f"Saved bank statement: {file_path}")
     return str(file_path)
