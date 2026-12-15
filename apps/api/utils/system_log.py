@@ -1,14 +1,28 @@
-"""Records server activity, warnings and errors in the database, for the System Log page."""
+"""Stores the application's logs, one entry per request included, for the System Log page.
+
+Writing happens on a background thread so requests never wait for the database."""
 import logging
+import os
+import queue
+import threading
 import traceback
+from datetime import datetime
+
+from sqlalchemy import func
 
 from database import SessionLocal
 from models import SystemLog
 
-MAX_ENTRIES = 1000
-# sqlalchemy: writing an entry would log again. passlib.handlers.bcrypt: a harmless
-# version warning on every start.
-IGNORED = ("sqlalchemy", "passlib.handlers.bcrypt")
+MAX_ENTRIES = 20_000
+# sqlalchemy: writing an entry would log again. passlib.handlers.bcrypt: a harmless version
+# warning on every start. uvicorn.access: duplicates our request lines and keeps query strings.
+IGNORED = ("sqlalchemy", "passlib.handlers.bcrypt", "uvicorn.access")
+
+enabled = os.getenv("ENABLE_SYSTEM_LOG", "true").lower() != "false"
+_pending: queue.Queue = queue.Queue(maxsize=10_000)  # full means the database is down; drop, don't block
+_writer: threading.Thread | None = None
+
+requests = logging.getLogger("system")
 
 
 def _safe_traceback(exc_info) -> str:
@@ -20,42 +34,59 @@ def _safe_traceback(exc_info) -> str:
 
 class DatabaseLogHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
-        if record.name.startswith(IGNORED):
+        if not enabled or record.name.startswith(IGNORED):
             return
         try:
-            with SessionLocal() as db:
-                entry = SystemLog(
-                    level=record.levelname,
-                    source=record.name[:100],
-                    message=record.getMessage()[:2000],
-                    detail=_safe_traceback(record.exc_info)[-4000:] if record.exc_info else None,
-                )
-                db.add(entry)
-                db.flush()
-                oldest_kept = (
-                    db.query(SystemLog.id).order_by(SystemLog.id.desc()).offset(MAX_ENTRIES - 1).limit(1).scalar()
-                )
-                if oldest_kept:
-                    db.query(SystemLog).filter(SystemLog.id < oldest_kept).delete()
-                db.commit()
+            message = record.getMessage()
+            if message.startswith("Exception in ASGI application"):
+                return  # already recorded, without the values, as "Unhandled error"
+            _pending.put_nowait({
+                "level": record.levelname,
+                "source": record.name[:100],
+                "message": message[:2000],
+                "detail": _safe_traceback(record.exc_info)[-4000:] if record.exc_info else None,
+                "timestamp": datetime.utcfromtimestamp(record.created),
+            })
         except Exception:
             self.handleError(record)  # logging must never break the request
 
 
-# What the server did (requests, starts), as opposed to what went wrong inside it.
-activity = logging.getLogger("system")
+def _write_forever() -> None:
+    while True:
+        batch = [_pending.get()]
+        while len(batch) < 200 and not _pending.empty():
+            batch.append(_pending.get_nowait())
+        try:
+            with SessionLocal() as db:
+                db.add_all([SystemLog(**entry) for entry in batch])
+                db.flush()
+                newest = db.query(func.max(SystemLog.id)).scalar()
+                db.query(SystemLog).filter(SystemLog.id <= newest - MAX_ENTRIES).delete()
+                db.commit()
+        except Exception:
+            traceback.print_exc()  # logging it here would loop
+        finally:
+            for _ in batch:
+                _pending.task_done()
+
+
+def flush() -> None:
+    """Wait until everything logged so far is stored."""
+    if _writer and _writer.is_alive():
+        _pending.join()
 
 
 def record_request(method: str, path: str, status: int, milliseconds: float) -> None:
-    """Changes and failures only — successful reads would push everything else out."""
-    # Redirects (/terms → /terms/) are followed by the real request, which is recorded.
-    if method == "OPTIONS" or 300 <= status < 400 or (method in ("GET", "HEAD") and status < 400):
+    # Not logged: CORS preflights, and the host's health checks, which would fill
+    # the log and stop the database from ever going idle.
+    if method == "OPTIONS" or (path == "/health" and status < 400):
         return
     level = logging.ERROR if status >= 500 else logging.WARNING if status >= 400 else logging.INFO
-    activity.log(level, "%s %s → %s (%.0f ms)", method, path, status, milliseconds)
+    requests.log(level, "%s %s → %s (%.0f ms)", method, path, status, milliseconds)
 
 
 def install() -> None:
+    global _writer
     root = logging.getLogger()
     if any(isinstance(h, DatabaseLogHandler) for h in root.handlers):
         return
@@ -64,7 +95,11 @@ def install() -> None:
         console = logging.StreamHandler()
         console.setLevel(logging.WARNING)
         root.addHandler(console)
-    root.addHandler(DatabaseLogHandler(level=logging.WARNING))
-    activity.setLevel(logging.INFO)
-    activity.propagate = False  # or the root handler would record it a second time
-    activity.addHandler(DatabaseLogHandler(level=logging.INFO))
+    handler = DatabaseLogHandler(level=logging.INFO)
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    server = logging.getLogger("uvicorn")
+    if not server.propagate:  # uvicorn's own messages don't reach the root logger
+        server.addHandler(handler)
+    _writer = threading.Thread(target=_write_forever, name="system-log", daemon=True)
+    _writer.start()

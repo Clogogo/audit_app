@@ -160,7 +160,7 @@ class LLMBankStatementParser:
             
             text_length = len(text_content.strip())
             logger.info(f"✓ TEXT EXTRACTED: {text_length} characters")
-            logger.info(f"  Preview: {text_content[:150].replace(chr(10), ' ')[:150]}...")
+            logger.debug(f"  Preview: {text_content[:150].replace(chr(10), ' ')[:150]}...")
             
             # =================================================================
             # STEP 2: STRUCTURED LLM PROCESSING (text-based, not Vision)
@@ -337,7 +337,7 @@ class LLMBankStatementParser:
             
             # Log text preview
             preview = combined_text[:200].replace('\n', ' ')
-            logger.info(f"  Text preview: {preview}...")
+            logger.debug(f"  Text preview: {preview}...")
             
             return combined_text
             

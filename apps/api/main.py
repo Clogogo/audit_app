@@ -7,7 +7,6 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from starlette.concurrency import run_in_threadpool
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
@@ -34,8 +33,9 @@ if __name__ != "__pytest_main__":
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    system_log.activity.info("API started")
+    logger.info("API started")
     yield
+    system_log.flush()
 
 
 app = FastAPI(
@@ -52,19 +52,18 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 @app.middleware("http")
 async def record_requests(request: Request, call_next):
     started = time.perf_counter()
+
+    def record(status: int) -> None:
+        # Path only: query strings can carry tokens.
+        system_log.record_request(request.method, request.url.path, status, (time.perf_counter() - started) * 1000)
+
     try:
         response = await call_next(request)
     except Exception:
         logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        record(500)
         raise
-    # Path only: query strings can carry tokens. Off the event loop: it writes to the database.
-    await run_in_threadpool(
-        system_log.record_request,
-        request.method,
-        request.url.path,
-        response.status_code,
-        (time.perf_counter() - started) * 1000,
-    )
+    record(response.status_code)
     return response
 
 

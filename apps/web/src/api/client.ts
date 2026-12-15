@@ -310,7 +310,7 @@ export const getAuditLog = (params?: {
 }) => api.get<AuditLogEntry[]>('/audit-log', { params }).then(unwrap);
 
 // System Log
-export const getSystemLog = (params?: { level?: SystemLogLevel }) =>
+export const getSystemLog = (params?: { level?: SystemLogLevel; before_id?: number }) =>
   api.get<SystemLogEntry[]>('/system-log', { params }).then(unwrap);
 
 // Health / AI status

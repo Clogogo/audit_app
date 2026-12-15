@@ -1,6 +1,7 @@
-"""System log: server warnings and errors, readable by admins only."""
+"""System log: every request and application log line, readable by admins only."""
 import logging
 
+import pytest
 from fastapi.testclient import TestClient
 
 from main import app
@@ -10,19 +11,65 @@ from utils import system_log
 logger = logging.getLogger("routers.example")
 
 
-def test_warnings_are_recorded_and_listed_newest_first(admin_client):
-    logger.warning("Mail provider slow")
-    logger.error("Payment sync failed for term %s", 2)
-    logger.info("not interesting")
+@pytest.fixture(autouse=True)
+def _logging_on(monkeypatch):
+    monkeypatch.setattr(system_log, "enabled", True)
+    yield
+    system_log.flush()  # before the tables are emptied
 
-    rows = admin_client.get("/system-log").json()
 
-    assert [(r["level"], r["message"]) for r in rows] == [
-        ("ERROR", "Payment sync failed for term 2"),
-        ("WARNING", "Mail provider slow"),
+def entries(db_session):
+    system_log.flush()
+    return db_session.query(SystemLog).order_by(SystemLog.id).all()
+
+
+def lines(db_session):
+    return [(e.level, e.message.rsplit(" (", 1)[0]) for e in entries(db_session) if e.source == "system"]
+
+
+def test_every_request_is_recorded_without_its_query_string(admin_client, db_session):
+    admin_client.get("/terms/")
+    admin_client.get("/no-such-page?token=abc")
+    admin_client.post("/auth/login", json={"email": "nobody@example.com", "password": "wrong-password"})
+
+    assert lines(db_session) == [
+        ("INFO", "GET /terms/ → 200"),
+        ("WARNING", "GET /no-such-page → 404"),
+        ("WARNING", "POST /auth/login → 401"),
     ]
-    assert rows[0]["source"] == "routers.example"
-    assert admin_client.get("/system-log", params={"level": "WARNING"}).json()[0]["message"] == "Mail provider slow"
+
+
+def test_preflights_and_health_checks_are_left_out(admin_client, db_session):
+    admin_client.options("/terms/")
+    admin_client.get("/health")
+
+    assert lines(db_session) == []
+
+
+def test_application_log_lines_are_recorded(db_session):
+    logger.info("Parsed %s transactions", 4)
+    logger.debug("statement text")
+    logger.error("Payment sync failed")
+
+    assert [(e.level, e.source, e.message) for e in entries(db_session)] == [
+        ("INFO", "routers.example", "Parsed 4 transactions"),
+        ("ERROR", "routers.example", "Payment sync failed"),
+    ]
+
+
+def test_listing_is_newest_first_and_can_be_filtered_and_paged(admin_client, db_session):
+    logger.info("one")
+    logger.warning("two")
+    logger.info("three")
+    system_log.flush()
+    system_log.enabled = False  # keep these reads out of the list
+
+    newest = admin_client.get("/system-log", params={"limit": 2}).json()
+    older = admin_client.get("/system-log", params={"before_id": newest[-1]["id"]}).json()
+
+    assert [r["message"] for r in newest] == ["three", "two"]
+    assert [r["message"] for r in older] == ["one"]
+    assert [r["message"] for r in admin_client.get("/system-log?level=WARNING").json()] == ["two"]
 
 
 def test_tracebacks_keep_the_error_type_and_place_but_not_its_values(db_session):
@@ -32,7 +79,7 @@ def test_tracebacks_keep_the_error_type_and_place_but_not_its_values(db_session)
     except ValueError:
         logger.exception("Saving failed")
 
-    row = db_session.query(SystemLog).one()
+    row = entries(db_session)[0]
 
     assert "ValueError" in row.detail
     assert "test_system_log.py" in row.detail
@@ -50,7 +97,11 @@ def test_unhandled_request_errors_are_recorded(db_session):
         app.router.routes.pop()
 
     assert response.status_code == 500
-    assert db_session.query(SystemLog).one().message == "Unhandled error on GET /_test_boom"
+    ours = [e for e in entries(db_session) if e.source != "httpx"]  # the test client's own line
+    assert [e.message.rsplit(" (", 1)[0] for e in ours] == [
+        "Unhandled error on GET /_test_boom",
+        "GET /_test_boom → 500",
+    ]
 
 
 def test_only_the_newest_entries_are_kept(db_session, monkeypatch):
@@ -58,39 +109,15 @@ def test_only_the_newest_entries_are_kept(db_session, monkeypatch):
     for n in range(5):
         logger.warning("warning %s", n)
 
-    messages = [r.message for r in db_session.query(SystemLog).order_by(SystemLog.id)]
-
-    assert messages == ["warning 2", "warning 3", "warning 4"]
-
-
-def test_only_admins_can_read_it(client):
-    assert client.get("/system-log").status_code == 403
-
-
-def test_changes_and_failed_requests_are_recorded_but_successful_reads_are_not(admin_client, db_session):
-    admin_client.get("/system-log")
-    admin_client.get("/no-such-page?token=abc")
-    admin_client.post("/auth/login", json={"email": "nobody@example.com", "password": "wrong-password"})
-
-    rows = [(r.level, r.message.rsplit(" (", 1)[0]) for r in db_session.query(SystemLog).order_by(SystemLog.id)]
-
-    assert rows == [("WARNING", "GET /no-such-page → 404"), ("WARNING", "POST /auth/login → 401")]
-
-
-def test_successful_changes_are_recorded_as_info(admin_client, db_session):
-    created = admin_client.post(
-        "/terms/", json={"name": "Log test term", "start_date": "2026-09-14", "end_date": "2026-12-11"}
-    )
-    assert created.is_success, created.text
-
-    row = db_session.query(SystemLog).one()
-
-    assert (row.level, row.source) == ("INFO", "system")
-    assert row.message.startswith(f"POST /terms/ → {created.status_code}")
+    assert [e.message for e in entries(db_session)] == ["warning 2", "warning 3", "warning 4"]
 
 
 def test_server_start_is_recorded(db_session):
     with TestClient(app):
         pass
 
-    assert [r.message for r in db_session.query(SystemLog)] == ["API started"]
+    assert "API started" in [e.message for e in entries(db_session)]
+
+
+def test_only_admins_can_read_it(client):
+    assert client.get("/system-log").status_code == 403
