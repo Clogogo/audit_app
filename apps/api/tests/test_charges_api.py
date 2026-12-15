@@ -33,7 +33,7 @@ def test_class_payment_shows_on_every_student_in_that_class_only(client, db_sess
     term = _make_term(db_session)
     _enrol(client, term, "Ada")
     _enrol(client, term, "Bola")
-    _enrol(client, term, "Chidi", class_code="P1")
+    _enrol(client, term, "Chidi", class_code="B1")
 
     resp = _charge(client, term, class_code="N1")
     assert resp.status_code == 201, resp.text

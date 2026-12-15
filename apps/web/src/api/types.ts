@@ -186,6 +186,7 @@ export interface Teacher {
 }
 
 export interface Class {
+  code_locked?: boolean;
   id: number;
   code: string;
   name: string;
@@ -204,6 +205,7 @@ export interface NewCharge {
 
 export interface ClassUpdate {
   name: string;
+  code?: string;
   is_active: boolean;
   teacher_id?: number | null;
   term_id?: number;

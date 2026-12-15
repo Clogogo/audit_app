@@ -14,7 +14,8 @@ interface ClassDialogProps {
   types: PaymentTypeOut[];
   teachers: Teacher[];
   onClose: () => void;
-  onSaved: () => void;
+  /** Given the code the class now has, which may be a new one. */
+  onSaved: (code: string) => void;
 }
 
 // same name and amount is the same payment to a parent, however it was filed
@@ -83,9 +84,10 @@ export function ClassDialog({ klass, term, charges, types, teachers, onClose, on
     const add_charges = [...added, ...(draft ? [draft] : [])];
     const body = { name: name.trim(), teacher_id: teacherId ? Number(teacherId) : null, term_id: term?.id, add_charges };
     try {
-      if (klass) await updateClass(klass.id, { ...body, is_active: active, remove_charge_ids: removed });
+      const newCode = klass?.code_locked ? undefined : code.trim();
+      if (klass) await updateClass(klass.id, { ...body, code: newCode, is_active: active, remove_charge_ids: removed });
       else await createClass({ ...body, code: code.trim() });
-      onSaved();
+      onSaved(code.trim());
     } catch (err) {
       setError(apiError(err, 'Could not save the class.'));
       setSaving(false);
@@ -119,11 +121,11 @@ export function ClassDialog({ klass, term, charges, types, teachers, onClose, on
       onClose={onClose}
       onSubmit={save}
     >
-      <Field label="Code (used in account references, can't be changed later)">
+      <Field label={klass?.code_locked ? "Code (used by students, payments or bank records, so it can't change)" : 'Code (used in payment references)'}>
         {/* the reference parser only reads a letter followed by up to 3 letters/digits */}
         <input
           value={code}
-          disabled={!!klass}
+          disabled={klass?.code_locked}
           maxLength={4}
           pattern="[A-Z][A-Z0-9]*"
           onChange={(e) => setCode(e.target.value.toUpperCase())}

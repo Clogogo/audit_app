@@ -98,7 +98,7 @@ def test_cannot_enroll_same_student_twice_in_same_term(client, db_session):
     student = _create_student(client)
     client.post(f"/students/{student['id']}/enrollments", json={"term_id": term.id, "class_code": "N1"})
 
-    resp = client.post(f"/students/{student['id']}/enrollments", json={"term_id": term.id, "class_code": "P1"})
+    resp = client.post(f"/students/{student['id']}/enrollments", json={"term_id": term.id, "class_code": "B1"})
     assert resp.status_code == 400, resp.text
 
 
@@ -257,9 +257,9 @@ def test_enrollments_for_term_groups_students_by_class(client, db_session):
     s3 = _create_student(client, "Chidi")
     client.post(f"/students/{s1['id']}/enrollments", json={"term_id": term.id, "class_code": "N1"})
     client.post(f"/students/{s2['id']}/enrollments", json={"term_id": term.id, "class_code": "N1"})
-    client.post(f"/students/{s3['id']}/enrollments", json={"term_id": term.id, "class_code": "P1"})
+    client.post(f"/students/{s3['id']}/enrollments", json={"term_id": term.id, "class_code": "B1"})
     # Enrolled in a different term — must not show up for `term`.
-    client.post(f"/students/{s1['id']}/enrollments", json={"term_id": other_term.id, "class_code": "P1"})
+    client.post(f"/students/{s1['id']}/enrollments", json={"term_id": other_term.id, "class_code": "B1"})
 
     resp = client.get(f"/students/enrollments", params={"term_id": term.id})
     assert resp.status_code == 200, resp.text
@@ -269,7 +269,7 @@ def test_enrollments_for_term_groups_students_by_class(client, db_session):
     for row in rows:
         by_class.setdefault(row["class_code"], []).append(row["student_name"])
     assert sorted(by_class["N1"]) == ["Ada", "Bola"]
-    assert by_class["P1"] == ["Chidi"]
+    assert by_class["B1"] == ["Chidi"]
     n1_row = next(r for r in rows if r["student_name"] == "Ada")
     assert n1_row["payment_reference"] == "MLS/N1/26-101"
     assert n1_row["student_id"] == s1["id"]

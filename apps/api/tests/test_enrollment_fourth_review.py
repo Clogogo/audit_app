@@ -24,7 +24,7 @@ def _narrated(db, enrollment, text, amount=2000):
 
 def test_a_plural_name_is_the_same_payment_name(client, db_session):
     term = _make_term(db_session)
-    assert _fee(client, term, "School Fees", 2000, "P1")["payment_type"] == "school_fee"
+    assert _fee(client, term, "School Fees", 2000, "B1")["payment_type"] == "school_fee"
     assert client.post("/payment-types/", json={"key": "x", "label": "book  MONEYS"}).status_code == 400
     party = db_session.query(PaymentType).filter(PaymentType.key == "party_money").one()
     assert client.patch(f"/payment-types/{party.id}", json={"label": "School Fees"}).status_code == 400
@@ -33,7 +33,7 @@ def test_a_plural_name_is_the_same_payment_name(client, db_session):
 
 def test_money_naming_a_fee_the_student_does_not_owe_pays_what_they_do(client, db_session):
     term = _make_term(db_session)
-    _fee(client, term, "Uniform", 500, "P1")   # another class's
+    _fee(client, term, "Uniform", 500, "B1")   # another class's
     _, enrollment = _enrol(client, term)
     _fee(client, term, "School Fee", 2000)
     _narrated(db_session, enrollment, "uniform")

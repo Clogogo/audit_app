@@ -1,6 +1,6 @@
 """
 Classes — CRUD-managed grade levels. `code` is what Enrollment.class_code and
-the payment-reference format embed, so it isn't editable after creation. What
+the payment-reference format embed, so it can only change while nothing uses it. What
 a class owes is a set of Charges (see charges.py), which can be added or
 removed while saving the class.
 
@@ -20,13 +20,14 @@ from models import Charge, Class, Family, Staff, Term
 from routers.charges import add_charge, NewCharge, delete_unpaid
 from utils.audit import AuditLogger
 from utils.auth import require_permission
-from utils.student_codes import CLASS_CODE
+from utils.student_codes import CLASS_CODE, class_codes_in_use
 
 router = APIRouter(prefix="/classes", tags=["classes"], dependencies=[Depends(require_permission("transactions"))])
 
 
 class ClassUpdate(BaseModel):
     name: str
+    code: Optional[str] = Field(None, pattern=CLASS_CODE)  # left unchanged if not sent
     is_active: bool = True
     teacher_id: Optional[int] = None     # staff.id; left unchanged if not sent
     term_id: Optional[int] = None        # the term add_charges belong to
@@ -46,6 +47,7 @@ class ClassOut(BaseModel):
     teacher_id: Optional[int]
     teacher_name: Optional[str]
     created_at: datetime
+    code_locked: bool = False  # students, payments or bank records use it
 
     class Config:
         from_attributes = True
@@ -53,7 +55,11 @@ class ClassOut(BaseModel):
 
 @router.get("/", response_model=list[ClassOut])
 def list_classes(db: Session = Depends(get_db)):
-    return db.query(Class).order_by(Class.id).all()  # seed order is school order
+    used = class_codes_in_use(db)
+    classes = db.query(Class).order_by(Class.id).all()  # seed order is school order
+    for klass in classes:
+        klass.code_locked = klass.code in used
+    return classes
 
 
 class TeacherOut(BaseModel):
@@ -81,6 +87,20 @@ def list_teachers(db: Session = Depends(get_db)):
 
 def _class_values(klass: Class) -> dict:
     return {k: getattr(klass, k) for k in ("code", "name", "is_active", "teacher_id")}
+
+
+def _change_code(db: Session, klass: Class, code: str) -> None:
+    used = class_codes_in_use(db)
+    if klass.code in used:
+        raise HTTPException(400, f"'{klass.code}' is used by students, payments or bank records, so it cannot change")
+    if code in used:
+        raise HTTPException(400, f"'{code}' is used by existing records. Choose another code.")
+    if db.query(Family).filter(Family.prefix == code).first():
+        raise HTTPException(400, f"'{code}' is used in a family's payment code. Choose another code.")
+    if db.query(Class).filter(Class.code == code).first():
+        raise HTTPException(400, f"Class code '{code}' already exists")
+    klass.code = code
+    db.flush()  # the charges added with this save look the class up by its code
 
 
 def _apply_charges(db: Session, klass: Class, body: ClassUpdate) -> None:
@@ -126,6 +146,8 @@ def update_class(class_id: int, body: ClassUpdate, db: Session = Depends(get_db)
     if not klass:
         raise HTTPException(404, "Class not found")
     old = _class_values(klass)
+    if body.code and body.code != klass.code:
+        _change_code(db, klass, body.code)
     klass.name = body.name
     klass.is_active = body.is_active
     if "teacher_id" in body.model_fields_set:
@@ -135,4 +157,5 @@ def update_class(class_id: int, body: ClassUpdate, db: Session = Depends(get_db)
     _apply_charges(db, klass, body)
     db.commit()
     db.refresh(klass)
+    klass.code_locked = klass.code in class_codes_in_use(db)
     return klass

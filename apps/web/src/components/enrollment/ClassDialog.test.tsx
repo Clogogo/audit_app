@@ -79,3 +79,21 @@ describe('ClassDialog payments', () => {
     expect(updateClass).not.toHaveBeenCalled();
   });
 });
+
+describe('ClassDialog code', () => {
+  const codeBox = () => screen.getByLabelText(/^Code/) as HTMLInputElement;
+
+  it('can be changed while nothing uses it', async () => {
+    vi.mocked(updateClass).mockClear();
+    render(<ClassDialog {...props} />);
+    fireEvent.change(codeBox(), { target: { value: 'b5' } });
+    expect(await save()).toMatchObject({ code: 'B5' });
+  });
+
+  it('is locked once it is used', async () => {
+    vi.mocked(updateClass).mockClear();
+    render(<ClassDialog {...props} klass={{ ...props.klass, code_locked: true }} />);
+    expect(codeBox().disabled).toBe(true);
+    expect((await save())?.code).toBeUndefined();
+  });
+});

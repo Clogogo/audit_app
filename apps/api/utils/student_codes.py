@@ -19,7 +19,7 @@ import re
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from models import Class, Enrollment, Family, Term
+from models import BankTransaction, Charge, Class, Enrollment, Family, Term, Transaction
 
 _PAYMENT_TYPE_KEYWORDS = {
     "lesson_fee": ("lesson", "lecture"),
@@ -66,6 +66,16 @@ def parse_payment_reference(text: str) -> tuple[str, int, int, int] | None:
     if term_digit not in _VALID_TERM_DIGITS:
         return None
     return class_code, 2000 + int(year_digits), int(term_digit), int(serial_digits)
+
+
+def class_codes_in_use(db: Session) -> set[str]:
+    """Codes that students, payments or bank narrations already refer to."""
+    used = {code for (code,) in db.query(Enrollment.class_code).distinct()}
+    used |= {code for (code,) in db.query(Charge.class_code).filter(Charge.class_code.isnot(None)).distinct()}
+    for model in (Transaction, BankTransaction):
+        for (text,) in db.query(model.description).filter(model.description.ilike("%MLS/%")):
+            used |= {match[0] for match in _CODE_PATTERN.findall(text.upper())}
+    return used
 
 
 def _singular(word: str) -> str:
