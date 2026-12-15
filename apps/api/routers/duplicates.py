@@ -36,6 +36,7 @@ _RECURRING_FEE_KEYWORDS = (
     "stamp duties",
     "vat on transfer fee",
     "owealth withdrawal",
+    "withdrawal and payment",
     "auto-save to owealth",
     "electronic money transfer levy",
 )

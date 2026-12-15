@@ -26,6 +26,8 @@ services:
         value: openrouter/free
       - key: SECRET_KEY
         sync: false          # Required for JWT authentication — app refuses to start without it
+      - key: OWN_SENDER_NAMES
+        sync: false          # Names whose incoming transfers are internal, comma-separated
       - key: ALGORITHM
         value: HS256         # JWT algorithm
       - key: ACCESS_TOKEN_EXPIRE_MINUTES

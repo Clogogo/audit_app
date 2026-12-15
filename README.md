@@ -105,7 +105,7 @@ CI runs the backend suite against a real Postgres service container (not SQLite)
 
 - Transaction CRUD with full audit logging
 - Bank statement import (CSV/Excel/PDF) with a reconciliation engine
-- AI features (OpenRouter free model router): dashboard and staff summaries, AI bank-statement parsing, optional AI category suggestions (`ENABLE_AI_CATEGORIZATION`)
+- AI features (OpenRouter free model router): dashboard and staff summaries, AI bank-statement parsing (separate API; statement import itself uses keyword rules only)
 - Staff Loans — installment-based, recovery driven by recorded `StaffLoanPayment` entries (not a formula)
 - Advance Payment (IOU) — one-off salary advances, fully recovered from the next payroll run processed after they're issued
 - Payroll — computes net pay per staff member per period, factoring in loan and advance deductions (capped together so they can never exceed a line's earnings) and other deductions
