@@ -43,6 +43,7 @@ import { StockRequests } from '../pages/StockRequests';
 import { StockMovements } from '../pages/StockMovements';
 import { InventoryReport } from '../pages/InventoryReport';
 import { SchoolProfile } from '../pages/SchoolProfile';
+import { SchoolCalendar } from '../pages/SchoolCalendar';
 
 export function App() {
   return (
@@ -67,6 +68,7 @@ export function App() {
                 <ProtectedRoute>
                   <Layout>
                     <Routes>
+                      <Route path="/school-calendar" element={<SchoolCalendar />} />
                       <Route path="/transactions" element={<PermissionRoute permission="transactions"><Transactions /></PermissionRoute>} />
                       <Route path="/upload" element={<PermissionRoute permission="banking"><Upload /></PermissionRoute>} />
                       <Route path="/reconciliation" element={<PermissionRoute permission="banking"><Reconciliation /></PermissionRoute>} />

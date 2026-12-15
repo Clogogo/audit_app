@@ -11,6 +11,7 @@ import {
   Building2,
   Calculator,
   CalendarClock,
+  CalendarDays,
   Building,
   Package,
   Menu,
@@ -47,6 +48,7 @@ const topNavItems = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
   { to: '/transactions', icon: ArrowLeftRight, label: 'Transactions' },
   { to: '/financial-reports', icon: BarChart3, label: 'Financial Reports' },
+  { to: '/school-calendar', icon: CalendarDays, label: 'School Calendar' },
 ];
 
 const enrollmentSubItems = [
@@ -110,7 +112,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const schoolLogo = schoolProfile?.logo ?? null;
 
   const visibleTopNavItems = topNavItems.filter(
-    ({ to }) => to === '/' || hasPermission(user, to === '/financial-reports' ? 'tax' : 'transactions')
+    ({ to }) => to === '/' || to === '/school-calendar' || hasPermission(user, to === '/financial-reports' ? 'tax' : 'transactions')
   );
 
   const canManageUsers = hasPermission(user, 'user_management');
