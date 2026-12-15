@@ -7,6 +7,7 @@ vi.mock('../api/client', () => ({
   getLibraryBooks: vi.fn(),
   getBookLoans: vi.fn(),
   getLibraryTeachers: vi.fn(),
+  getLibraryClasses: vi.fn(),
   saveLibraryBook: vi.fn(),
   deleteLibraryBook: vi.fn(),
   issueBook: vi.fn(),
@@ -22,6 +23,7 @@ describe('Library page', () => {
     vi.mocked(api.getLibraryBooks).mockResolvedValue([book]);
     vi.mocked(api.getBookLoans).mockResolvedValue([loan]);
     vi.mocked(api.getLibraryTeachers).mockResolvedValue([{ id: 4, full_name: 'Ada Obi' }]);
+    vi.mocked(api.getLibraryClasses).mockResolvedValue(['Primary 1', 'JSS 1']);
   });
 
   it('shows the textbooks and who holds them', async () => {
@@ -35,10 +37,11 @@ describe('Library page', () => {
     render(<Library />);
     fireEvent.click(await screen.findByRole('button', { name: 'Add textbook' }));
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Basic Science' } });
+    fireEvent.change(screen.getByLabelText('Class'), { target: { value: 'Primary 1' } });
     fireEvent.change(screen.getByLabelText('Copies owned'), { target: { value: '5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(api.saveLibraryBook).toHaveBeenCalledWith({ title: 'Basic Science', subject: null, class_level: null, copies: 5 }, undefined),
+      expect(api.saveLibraryBook).toHaveBeenCalledWith({ title: 'Basic Science', subject: null, class_level: 'Primary 1', copies: 5 }, undefined),
     );
   });
 
@@ -51,6 +54,13 @@ describe('Library page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Lend' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Only 2 copies are available');
     expect(api.issueBook).toHaveBeenCalledWith({ book_id: 1, staff_id: 4, quantity: 9 });
+  });
+
+  it('keeps a class that is no longer in the list when editing', async () => {
+    vi.mocked(api.getLibraryBooks).mockResolvedValue([{ ...book, class_level: 'Old class' }]);
+    render(<Library />);
+    fireEvent.click(await screen.findByRole('button', { name: `Edit ${book.title}` }));
+    expect((screen.getByLabelText('Class') as HTMLSelectElement).value).toBe('Old class');
   });
 
   it('records a return', async () => {

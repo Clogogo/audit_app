@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { BookMarked, Pencil, Plus, Trash2 } from 'lucide-react';
-import { deleteLibraryBook, getBookLoans, getLibraryBooks, getLibraryTeachers, issueBook, returnBook, saveLibraryBook } from '../api/client';
+import { deleteLibraryBook, getBookLoans, getLibraryBooks, getLibraryClasses, getLibraryTeachers, issueBook, returnBook, saveLibraryBook } from '../api/client';
 import type { BookLoan, LibraryBook, LibraryTeacher } from '../api/types';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { apiError } from '../components/enrollment/shared';
@@ -12,7 +12,7 @@ import { Label } from '../components/ui/label';
 
 type Editing = { kind: 'book'; book?: LibraryBook } | { kind: 'lend'; book: LibraryBook } | null;
 
-function BookForm({ book, onSave }: { book?: LibraryBook; onSave: (run: () => Promise<unknown>) => void }) {
+function BookForm({ book, classes, onSave }: { book?: LibraryBook; classes: string[]; onSave: (run: () => Promise<unknown>) => void }) {
   const [form, setForm] = useState({
     title: book?.title ?? '',
     subject: book?.subject ?? '',
@@ -25,6 +25,8 @@ function BookForm({ book, onSave }: { book?: LibraryBook; onSave: (run: () => Pr
       <Input id={key} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} {...props} />
     </div>
   );
+  // A book saved before its class was renamed or closed keeps what it says.
+  const choices = form.class_level && !classes.includes(form.class_level) ? [...classes, form.class_level] : classes;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onSave(() =>
@@ -38,7 +40,13 @@ function BookForm({ book, onSave }: { book?: LibraryBook; onSave: (run: () => Pr
     <form onSubmit={submit} className="space-y-3">
       {field('title', 'Title', { required: true, maxLength: 200 })}
       {field('subject', 'Subject', { maxLength: 100 })}
-      {field('class_level', 'Class', { maxLength: 50 })}
+      <div className="space-y-1">
+        <Label htmlFor="class_level">Class</Label>
+        <select id="class_level" value={form.class_level} onChange={(e) => setForm({ ...form, class_level: e.target.value })} className="h-9 w-full rounded-md border bg-background px-3 text-sm">
+          <option value="">No particular class</option>
+          {choices.map((name) => <option key={name} value={name}>{name}</option>)}
+        </select>
+      </div>
       {field('copies', 'Copies owned', { type: 'number', min: 0, required: true })}
       <Button type="submit" className="w-full">Save</Button>
     </form>
@@ -76,6 +84,7 @@ export function Library() {
   const [books, setBooks] = useState<LibraryBook[]>([]);
   const [loans, setLoans] = useState<BookLoan[]>([]);
   const [teachers, setTeachers] = useState<LibraryTeacher[]>([]);
+  const [classes, setClasses] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing>(null);
@@ -83,8 +92,9 @@ export function Library() {
   const [showReturned, setShowReturned] = useState(false);
 
   const load = () =>
-    Promise.all([getLibraryBooks(), getBookLoans(), getLibraryTeachers()])
-      .then(([b, l, t]) => {
+    Promise.all([getLibraryBooks(), getBookLoans(), getLibraryTeachers(), getLibraryClasses()])
+      .then(([b, l, t, c]) => {
+        setClasses(c);
         setBooks(b);
         setLoans(l);
         setTeachers(t);
@@ -189,7 +199,7 @@ export function Library() {
             <DialogTitle>{editing?.kind === 'lend' ? 'Lend to a teacher' : editing?.book ? 'Edit textbook' : 'Add textbook'}</DialogTitle>
           </DialogHeader>
           {alert}
-          {editing?.kind === 'book' && <BookForm book={editing.book} onSave={run} />}
+          {editing?.kind === 'book' && <BookForm book={editing.book} classes={classes} onSave={run} />}
           {editing?.kind === 'lend' && <LendForm book={editing.book} teachers={teachers} onSave={run} />}
         </DialogContent>
       </Dialog>

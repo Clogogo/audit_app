@@ -8,7 +8,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import BookLoan, LibraryBook, Staff
+from models import BookLoan, Class, LibraryBook, Staff
 from utils.audit import AuditLogger
 from utils.auth import require_permission
 from utils.errors import get_or_404
@@ -170,3 +170,10 @@ def return_book(loan_id: int, db: Session = Depends(get_db)):
 def list_teachers(db: Session = Depends(get_db)):
     """Names only: the staff directory itself also holds pay and bank details."""
     return db.query(Staff).filter(Staff.is_active.is_(True)).order_by(Staff.full_name).all()
+
+
+@router.get("/classes", response_model=list[str])
+def list_class_names(db: Session = Depends(get_db)):
+    """Here because /classes needs the transactions permission, which librarians may not have."""
+    active = db.query(Class.name).filter(Class.is_active.is_(True)).order_by(Class.id)  # school order
+    return [name for (name,) in active]
