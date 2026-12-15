@@ -30,8 +30,11 @@ from unittest.mock import patch
 from database import Base, SessionLocal, engine, initialize_database, _seed_bonus_types, _seed_classes, _seed_payment_types
 from main import app
 from models import Permission, Role, User
-from utils.auth import get_current_user, hash_password
+from utils.auth import get_current_user, hash_password, pwd_context
 from utils.rate_limit import limiter
+
+# Real bcrypt takes ~200 ms a hash and most tests make one, which was nearly all of the run time.
+pwd_context.update(bcrypt__rounds=4)
 
 ALL_PERMISSION_KEYS = ["transactions", "banking", "tax", "staff", "inventory", "audit_log", "user_management"]
 
