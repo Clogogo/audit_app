@@ -16,7 +16,7 @@ permissions and validation still apply.
 
 | You need | Notes |
 |---|---|
-| The API running | Local (`npx nx run api:serve`, default `http://localhost:8000`) or a staging URL |
+| The API running | Local (`npm run start:api`, default `http://localhost:8000`) or a staging URL |
 | **A separate login for the server** | Create a user in the app with only the permissions you want Claude to have. Don't reuse your admin login. The server can do whatever that login can do |
 | Python 3.10+ | Used only for this server; it has its own virtual environment |
 | Claude Code or Claude Desktop | ChatGPT is not supported yet, see [section 7](#7-chatgpt-and-http-mode) |
