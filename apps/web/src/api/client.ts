@@ -318,6 +318,7 @@ export const getBookLoans = () => api.get<BookLoan[]>('/library/loans').then(unw
 export const issueBook = (data: { book_id: number; staff_id: number; quantity: number }) =>
   api.post<BookLoan>('/library/loans', data).then(unwrap);
 export const returnBook = (loanId: number) => api.post<BookLoan>(`/library/loans/${loanId}/return`).then(unwrap);
+export const getLibraryClasses = () => api.get<string[]>('/library/classes').then(unwrap);
 export const getLibraryTeachers = () => api.get<LibraryTeacher[]>('/library/teachers').then(unwrap);
 
 // System Log
