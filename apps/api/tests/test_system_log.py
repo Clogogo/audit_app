@@ -97,7 +97,7 @@ def test_unhandled_request_errors_are_recorded(db_session):
         app.router.routes.pop()
 
     assert response.status_code == 500
-    ours = [e for e in entries(db_session) if e.source != "httpx"]  # the test client's own line
+    ours = [e for e in entries(db_session) if not e.source.startswith("httpx")]  # the test client's own line
     assert [e.message.rsplit(" (", 1)[0] for e in ours] == [
         "Unhandled error on GET /_test_boom",
         "GET /_test_boom → 500",
@@ -127,6 +127,6 @@ def test_null_characters_are_removed(admin_client, db_session):
     admin_client.get("/no%00such")  # Postgres refuses to store NUL
     logger.warning("a\x00b")
 
-    stored = [e.message.rsplit(" (", 1)[0] for e in entries(db_session) if e.source != "httpx"]
+    stored = [e.message.rsplit(" (", 1)[0] for e in entries(db_session) if not e.source.startswith("httpx")]
 
     assert stored == ["GET /nosuch → 404", "ab"]

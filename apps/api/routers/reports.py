@@ -15,6 +15,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
+from utils.csv_safe import csv_safe
 from models import Transaction, BankAccount
 from schemas import BankAccountReport, BankAccountReportSummary
 
@@ -63,7 +64,8 @@ def export_report(
         writer = csv.writer(output)
         writer.writerow(["ID", "Date", "Type", "Category", "Description", "Vendor", "Amount", "Currency"])
         for tx in transactions:
-            writer.writerow([tx.id, tx.date, tx.type, tx.category, tx.description, tx.vendor or "", tx.amount, tx.currency])
+            row = [tx.id, tx.date, tx.type, tx.category, tx.description, tx.vendor or "", tx.amount, tx.currency]
+            writer.writerow([csv_safe(v) for v in row])
         output.seek(0)
         return StreamingResponse(
             iter([output.getvalue()]),

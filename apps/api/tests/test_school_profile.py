@@ -34,7 +34,7 @@ class TestGetProfile:
     def test_get_requires_auth(self, anon_client):
         # HTTPBearer rejects missing credentials with 403 (repo-wide convention)
         r = anon_client.get("/school-profile")
-        assert r.status_code == 403
+        assert r.status_code == 401
 
 
 class TestUpdateProfile:

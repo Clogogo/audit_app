@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from models import PasswordResetToken, User
-from utils.auth import create_access_token, hash_password
+from utils.auth import create_access_token, hash_password, token_claims
 
 
 def test_anonymous_request_to_protected_route_is_rejected(anon_client):
@@ -243,7 +243,7 @@ def test_deactivating_a_user_immediately_revokes_their_existing_token(anon_clien
     user = User(email="revoke-test@example.com", hashed_password=hash_password("secret123"), is_active=True)
     db_session.add(user)
     db_session.commit()
-    token = create_access_token(data={"sub": str(user.id)})
+    token = create_access_token(data=token_claims(user))
     headers = {"Authorization": f"Bearer {token}"}
 
     resp = anon_client.get("/auth/me", headers=headers)

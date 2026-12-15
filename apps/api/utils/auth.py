@@ -2,13 +2,14 @@
 Authentication Utilities
 JWT token generation, password hashing, and authentication helpers
 """
+import hashlib
 import os
 from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
+import jwt
 from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 
@@ -44,6 +45,13 @@ def hash_password(password: str) -> str:
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify a password against its hash."""
     return pwd_context.verify(plain_password, hashed_password)
+
+
+def token_claims(user: User) -> dict:
+    """"pwd" ties a token to the current password, so changing or resetting
+    it ends every session signed in with the old one."""
+    fingerprint = hashlib.sha256(user.hashed_password.encode()).hexdigest()[:16]
+    return {"sub": str(user.id), "pwd": fingerprint}
 
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
@@ -83,7 +91,7 @@ def decode_token(token: str) -> dict:
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         return payload
-    except JWTError:
+    except jwt.PyJWTError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",
@@ -131,6 +139,12 @@ def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found",
+        )
+
+    if payload.get("pwd") != token_claims(user)["pwd"]:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Please sign in again",
         )
 
     # A deactivated account must lose access immediately, not just at their

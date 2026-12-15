@@ -12,6 +12,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from database import get_db
+from utils.csv_safe import csv_safe
 from models import BankStatement, BankTransaction, Transaction, AuditLog
 from schemas import ReconciliationStatus, ManualMatchRequest
 from utils.bank_match import adopt_bank_account, release_bank_account
@@ -218,10 +219,11 @@ def export_reconciliation(
             tx_desc = ""
             if btx.matched_transaction:
                 tx_desc = f"{btx.matched_transaction.description} (${btx.matched_transaction.amount})"
-            writer.writerow([
+            row = [
                 btx.date, btx.description, btx.amount, btx.transaction_type,
                 btx.match_status, tx_desc, btx.match_confidence or "",
-            ])
+            ]
+            writer.writerow([csv_safe(v) for v in row])
         output.seek(0)
         return StreamingResponse(
             iter([output.getvalue()]),

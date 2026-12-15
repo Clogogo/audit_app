@@ -2,6 +2,7 @@ from dotenv import load_dotenv
 load_dotenv()  # loads apps/api/.env → sets OPENROUTER_API_KEY in os.environ
 
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 
@@ -39,7 +40,14 @@ async def lifespan(_: FastAPI):
     system_log.flush()
 
 
+def docs_settings(env) -> dict:
+    """The API docs list every endpoint, so the deployed API (Render sets
+    RENDER) doesn't serve them."""
+    return {"docs_url": None, "redoc_url": None, "openapi_url": None} if env.get("RENDER") else {}
+
+
 app = FastAPI(
+    **docs_settings(os.environ),
     lifespan=lifespan,
     title="FinanceAudit API",
     description="School finance management with AI statement parsing and bank statement reconciliation",

@@ -23,6 +23,7 @@ from utils.auth import (
     verify_password,
     authenticate_user,
     create_access_token,
+    token_claims,
     get_current_user,
 )
 from utils.audit import AuditLogger
@@ -55,7 +56,14 @@ def register(request: Request, data: UserRegister, db: Session = Depends(get_db)
 
     Raises:
         HTTPException: 400 if email already registered
+        HTTPException: 422 if the password is too short
     """
+    if len(data.password) < 6:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Password must be at least 6 characters",
+        )
+
     # Check if user already exists
     existing_user = db.query(User).filter(User.email == data.email).first()
     if existing_user:
@@ -135,7 +143,7 @@ def login(request: Request, credentials: UserLogin, db: Session = Depends(get_db
     db.commit()
 
     # Create access token (sub must be string per JWT spec)
-    access_token = create_access_token(data={"sub": str(user.id)})
+    access_token = create_access_token(data=token_claims(user))
     return {"access_token": access_token, "token_type": "bearer"}
 
 
