@@ -2,7 +2,7 @@
 set -e
 
 echo "Building frontend..."
-npx nx build web
+npm run build
 
 echo "Python dependencies already available in /api directory"
 echo "Build completed successfully"

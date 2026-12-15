@@ -11,6 +11,7 @@ import {
   Building2,
   Calculator,
   CalendarClock,
+  CalendarDays,
   Building,
   Package,
   Menu,
@@ -26,6 +27,7 @@ import {
   HandCoins,
   Banknote,
   ShieldCheck,
+  Server,
   Shield,
   Lock,
   Boxes,
@@ -47,6 +49,7 @@ const topNavItems = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
   { to: '/transactions', icon: ArrowLeftRight, label: 'Transactions' },
   { to: '/financial-reports', icon: BarChart3, label: 'Financial Reports' },
+  { to: '/school-calendar', icon: CalendarDays, label: 'School Calendar' },
 ];
 
 const enrollmentSubItems = [
@@ -64,7 +67,8 @@ const bankingSubItems = [
 ];
 
 const bottomNavItems = [
-  { to: '/audit-log', icon: ScrollText, label: 'Audit Log' },
+  { to: '/audit-log', icon: ScrollText, label: 'Audit Log', permission: 'audit_log' },
+  { to: '/system-log', icon: Server, label: 'System Log', permission: 'user_management' },
 ];
 
 const taxSubItems = [
@@ -110,11 +114,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const schoolLogo = schoolProfile?.logo ?? null;
 
   const visibleTopNavItems = topNavItems.filter(
-    ({ to }) => to === '/' || hasPermission(user, to === '/financial-reports' ? 'tax' : 'transactions')
+    ({ to }) => to === '/' || to === '/school-calendar' || hasPermission(user, to === '/financial-reports' ? 'tax' : 'transactions')
   );
 
   const canManageUsers = hasPermission(user, 'user_management');
-  const visibleBottomNavItems = hasPermission(user, 'audit_log') ? bottomNavItems : [];
+  const visibleBottomNavItems = bottomNavItems.filter(({ permission }) => hasPermission(user, permission));
 
   const isTaxActive = location.pathname.startsWith('/tax');
   const isStaffActive = location.pathname.startsWith('/staff');

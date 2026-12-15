@@ -16,7 +16,7 @@ import type {
   BankAccount,
   BankAccountCreate,
   ReconciliationStatus,
-  AuditLogEntry,
+  AuditLogEntry, SystemLogEntry, SystemLogLevel,
   StatementImportItem,
   StatementImportResult,
   ValidationReport,
@@ -308,6 +308,10 @@ export const getAuditLog = (params?: {
   entity_id?: number;
   limit?: number;
 }) => api.get<AuditLogEntry[]>('/audit-log', { params }).then(unwrap);
+
+// System Log
+export const getSystemLog = (params?: { level?: SystemLogLevel }) =>
+  api.get<SystemLogEntry[]>('/system-log', { params }).then(unwrap);
 
 // Health / AI status
 export interface HealthStatus {

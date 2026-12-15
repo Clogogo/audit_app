@@ -43,6 +43,8 @@ import { StockRequests } from '../pages/StockRequests';
 import { StockMovements } from '../pages/StockMovements';
 import { InventoryReport } from '../pages/InventoryReport';
 import { SchoolProfile } from '../pages/SchoolProfile';
+import { SchoolCalendar } from '../pages/SchoolCalendar';
+import { SystemLog } from '../pages/SystemLog';
 
 export function App() {
   return (
@@ -67,6 +69,7 @@ export function App() {
                 <ProtectedRoute>
                   <Layout>
                     <Routes>
+                      <Route path="/school-calendar" element={<SchoolCalendar />} />
                       <Route path="/transactions" element={<PermissionRoute permission="transactions"><Transactions /></PermissionRoute>} />
                       <Route path="/upload" element={<PermissionRoute permission="banking"><Upload /></PermissionRoute>} />
                       <Route path="/reconciliation" element={<PermissionRoute permission="banking"><Reconciliation /></PermissionRoute>} />
@@ -102,6 +105,7 @@ export function App() {
                       <Route path="/inventory/requests" element={<PermissionRoute permission="inventory"><StockRequests /></PermissionRoute>} />
                       <Route path="/inventory/movements" element={<PermissionRoute permission="inventory"><StockMovements /></PermissionRoute>} />
                       <Route path="/inventory/reports" element={<PermissionRoute permission="inventory"><InventoryReport /></PermissionRoute>} />
+                      <Route path="/system-log" element={<PermissionRoute permission="user_management"><SystemLog /></PermissionRoute>} />
                       <Route path="/school-profile" element={<PermissionRoute permission="user_management"><SchoolProfile /></PermissionRoute>} />
                       <Route path="/user-management" element={<PermissionRoute permission="user_management"><UserManagement /></PermissionRoute>} />
                       <Route path="/role-management" element={<PermissionRoute permission="user_management"><RoleManagement /></PermissionRoute>} />

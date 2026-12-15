@@ -4,7 +4,7 @@ A finance and payroll audit application: transaction tracking, bank statement re
 
 - **Backend:** FastAPI (Python 3.13) + SQLAlchemy 2.0 — `apps/api/`
 - **Frontend:** React 18 + Vite + TypeScript + Tailwind CSS — `apps/web/`
-- **Monorepo:** Nx 21
+- **Tasks:** npm scripts in the root `package.json`
 
 ## Production
 
@@ -80,8 +80,8 @@ Frontend (`apps/web/.env` or root `.env` consumed by Vite): `VITE_API_URL` — t
 
 ```bash
 npm start                       # both frontend (:4200) and backend (:8000) in parallel
-npx nx run web:serve            # frontend only
-npx nx run api:serve            # backend only — uvicorn --reload
+npm run start:web               # frontend only
+npm run start:api               # backend only — uvicorn --reload
 ```
 
 - Frontend: http://localhost:4200
@@ -94,9 +94,9 @@ npx nx run api:serve            # backend only — uvicorn --reload
 cd apps/api && source .venv/bin/activate && pytest tests -q
 
 # Frontend
-npx nx run web:test             # vitest
+npm test                        # vitest
 npx tsc --noEmit -p apps/web/tsconfig.app.json   # typecheck
-npx nx run web:build            # production build
+npm run build                   # production build
 ```
 
 CI runs the backend suite against a real Postgres service container (not SQLite) — SQLite has previously hidden production-only bugs around boolean-column comparisons and date functions.
