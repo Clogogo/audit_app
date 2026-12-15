@@ -34,6 +34,17 @@ describe('SystemLog page', () => {
     expect(getSystemLog).toHaveBeenLastCalledWith({ level: 'ERROR' });
   });
 
+  it('loads older entries after a full page', async () => {
+    const page = Array.from({ length: 200 }, (_, i) => ({ ...entry, id: 300 - i, message: `entry ${300 - i}`, detail: null }));
+    vi.mocked(getSystemLog).mockResolvedValueOnce(page).mockResolvedValueOnce([{ ...entry, id: 100, message: 'the oldest' }]);
+    render(<SystemLog />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Load older' }));
+    expect(await screen.findByText('the oldest')).toBeTruthy();
+    expect(screen.getByText('entry 300')).toBeTruthy();
+    expect(getSystemLog).toHaveBeenLastCalledWith({ level: undefined, before_id: 101 });
+    expect(screen.queryByRole('button', { name: 'Load older' })).toBeNull();
+  });
+
   it('says so when it cannot load', async () => {
     vi.mocked(getSystemLog).mockRejectedValue(new Error('down'));
     render(<SystemLog />);

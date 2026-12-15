@@ -17,9 +17,12 @@ router = APIRouter(
 def get_system_log(
     level: Optional[Literal["INFO", "WARNING", "ERROR", "CRITICAL"]] = Query(None),
     limit: int = Query(200, ge=1, le=1000),
+    before_id: Optional[int] = Query(None, description="Only entries older than this one"),
     db: Session = Depends(get_db),
 ):
     q = db.query(SystemLog)
     if level:
         q = q.filter(SystemLog.level == level)
+    if before_id:
+        q = q.filter(SystemLog.id < before_id)
     return q.order_by(SystemLog.id.desc()).limit(limit).all()

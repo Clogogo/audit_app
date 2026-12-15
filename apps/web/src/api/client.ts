@@ -16,7 +16,7 @@ import type {
   BankAccount,
   BankAccountCreate,
   ReconciliationStatus,
-  AuditLogEntry, SystemLogEntry, SystemLogLevel,
+  AuditLogEntry, SystemLogEntry, SystemLogLevel, LibraryBook, LibraryBookInput, BookLoan, LibraryTeacher,
   StatementImportItem,
   StatementImportResult,
   ValidationReport,
@@ -309,8 +309,19 @@ export const getAuditLog = (params?: {
   limit?: number;
 }) => api.get<AuditLogEntry[]>('/audit-log', { params }).then(unwrap);
 
+// Library
+export const getLibraryBooks = () => api.get<LibraryBook[]>('/library/books').then(unwrap);
+export const saveLibraryBook = (data: LibraryBookInput, id?: number) =>
+  (id ? api.put<LibraryBook>(`/library/books/${id}`, data) : api.post<LibraryBook>('/library/books', data)).then(unwrap);
+export const deleteLibraryBook = (id: number) => api.delete(`/library/books/${id}`).then(unwrap);
+export const getBookLoans = () => api.get<BookLoan[]>('/library/loans').then(unwrap);
+export const issueBook = (data: { book_id: number; staff_id: number; quantity: number }) =>
+  api.post<BookLoan>('/library/loans', data).then(unwrap);
+export const returnBook = (loanId: number) => api.post<BookLoan>(`/library/loans/${loanId}/return`).then(unwrap);
+export const getLibraryTeachers = () => api.get<LibraryTeacher[]>('/library/teachers').then(unwrap);
+
 // System Log
-export const getSystemLog = (params?: { level?: SystemLogLevel }) =>
+export const getSystemLog = (params?: { level?: SystemLogLevel; before_id?: number }) =>
   api.get<SystemLogEntry[]>('/system-log', { params }).then(unwrap);
 
 // Health / AI status

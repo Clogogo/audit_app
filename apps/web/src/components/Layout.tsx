@@ -35,6 +35,7 @@ import {
   History,
   FileBarChart,
   Gift,
+  BookMarked,
   BookOpen,
   ClipboardCheck,
 } from 'lucide-react';
@@ -67,6 +68,7 @@ const bankingSubItems = [
 ];
 
 const bottomNavItems = [
+  { to: '/library', icon: BookMarked, label: 'Library', permission: 'inventory' },
   { to: '/audit-log', icon: ScrollText, label: 'Audit Log', permission: 'audit_log' },
   { to: '/system-log', icon: Server, label: 'System Log', permission: 'user_management' },
 ];

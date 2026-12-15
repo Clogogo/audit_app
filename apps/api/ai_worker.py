@@ -66,7 +66,7 @@ def _call_openrouter(messages: list[dict], max_tokens: int = 900) -> str:
             messages=messages,
             max_tokens=max_tokens,  # default kept low for the free tier; reasoning models need more for long prompts
         )
-        logger.info(f"OpenRouter response preview: {text[:200]}...")
+        logger.debug(f"OpenRouter response preview: {text[:200]}...")
         return text
     except ValueError as e:
         # OPENROUTER_API_KEY not set

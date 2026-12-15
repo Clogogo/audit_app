@@ -12,12 +12,15 @@ const FILTERS: { label: string; level?: SystemLogLevel }[] = [
   { label: 'Activity', level: 'INFO' },
 ];
 
+const PAGE_SIZE = 200; // the API's default
+
 // The API stores UTC without a zone marker.
 const formatTime = (timestamp: string) => new Date(`${timestamp}Z`).toLocaleString();
 
 export function SystemLog() {
   const [entries, setEntries] = useState<SystemLogEntry[]>([]);
   const [level, setLevel] = useState<SystemLogLevel | undefined>();
+  const [hasOlder, setHasOlder] = useState(false);
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
 
   useEffect(() => {
@@ -27,6 +30,7 @@ export function SystemLog() {
       .then((rows) => {
         if (stale) return;
         setEntries(rows);
+        setHasOlder(rows.length === PAGE_SIZE);
         setStatus('ready');
       })
       .catch(() => {
@@ -37,6 +41,14 @@ export function SystemLog() {
     };
   }, [level]);
 
+  const loadOlder = () =>
+    getSystemLog({ level, before_id: entries[entries.length - 1].id })
+      .then((rows) => {
+        setEntries((shown) => [...shown, ...rows]);
+        setHasOlder(rows.length === PAGE_SIZE);
+      })
+      .catch(() => setStatus('failed'));
+
   return (
     <div className="space-y-6">
       <div>
@@ -45,7 +57,7 @@ export function SystemLog() {
           System Log
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Server activity, warnings and errors, newest first. The last 1,000 are kept. What changed in a record is in the Audit Log.
+          Every request to the server and everything it logs, newest first. The last 20,000 are kept. What changed in a record is in the Audit Log.
         </p>
       </div>
 
@@ -86,6 +98,11 @@ export function SystemLog() {
             </li>
           ))}
         </ul>
+      )}
+      {status === 'ready' && hasOlder && (
+        <Button variant="outline" onClick={loadOlder}>
+          Load older
+        </Button>
       )}
     </div>
   );
