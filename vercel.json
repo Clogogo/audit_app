@@ -1,5 +1,5 @@
 {
-  "buildCommand": "cd apps/web && npx vite build",
+  "buildCommand": "cd apps/web && VITE_API_URL=\"${VITE_API_URL:-https://audit-app-yw5z.onrender.com}\" npx vite build",
   "outputDirectory": "dist/apps/web",
   "installCommand": "npm install",
   "rewrites": [
@@ -7,6 +7,5 @@
       "source": "/(.*)",
       "destination": "/index.html"
     }
-  ],
-  "ignoreCommand": "test \"$VERCEL_GIT_COMMIT_REF\" = \"main\""
+  ]
 }
