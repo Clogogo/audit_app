@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { AppDialogs, confirmDialog } from './AppDialogs';
+import { AppDialogs, confirmDialog, dismissConfirmations } from './AppDialogs';
 
 const ask = (message: string, options?: Parameters<typeof confirmDialog>[1]) => {
   let answer!: Promise<boolean>;
@@ -47,5 +47,16 @@ describe('AppDialogs', () => {
 
     unmount();
     expect(window.alert).toBe(native);
+  });
+
+  it('cancels a pending confirmation when its page goes away, but keeps notices', async () => {
+    render(<AppDialogs />);
+    const answer = ask('Deduct?');
+    act(() => { window.alert('Saved'); });
+
+    act(() => dismissConfirmations());
+
+    await expect(answer).resolves.toBe(false);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Saved');
   });
 });

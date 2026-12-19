@@ -37,6 +37,12 @@ export function confirmDialog(message: string, options?: ConfirmOptions): Promis
   return open(message, false, options);
 }
 
+/** Cancel pending confirmations (notices stay): the page that asked is gone, so nothing should act on the answer. */
+export function dismissConfirmations(): void {
+  queue.filter((request) => !request.notice).forEach((request) => request.resolve(false));
+  setQueue(queue.filter((request) => request.notice));
+}
+
 export function AppDialogs() {
   const current = useSyncExternalStore(subscribe, () => queue[0]);
 

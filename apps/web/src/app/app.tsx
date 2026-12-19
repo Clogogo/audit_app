@@ -1,5 +1,5 @@
-import { lazy, Suspense } from 'react';
-import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter, Navigate, Routes, Route, useLocation } from 'react-router-dom';
 import { NotificationProvider } from '../hooks';
 import { AuthProvider } from '../contexts/AuthContext';
 import { ProtectedRoute } from '../components/ProtectedRoute';
@@ -7,7 +7,7 @@ import { PermissionRoute } from '../components/PermissionRoute';
 import { HomeRoute } from '../components/HomeRoute';
 import { Layout } from '../components/Layout';
 import { LoadingScreen } from '../components/LoadingScreen';
-import { AppDialogs } from '../components/AppDialogs';
+import { AppDialogs, dismissConfirmations } from '../components/AppDialogs';
 import { Login } from '../pages/Login';
 import { Register } from '../pages/Register';
 import { ForgotPassword } from '../pages/ForgotPassword';
@@ -52,12 +52,19 @@ const SchoolCalendar = lazy(() => import('../pages/SchoolCalendar').then(m => ({
 const SystemLog = lazy(() => import('../pages/SystemLog').then(m => ({ default: m.SystemLog })));
 const Library = lazy(() => import('../pages/Library').then(m => ({ default: m.Library })));
 
+function DismissConfirmationsOnNavigate() {
+  const { pathname } = useLocation();
+  useEffect(dismissConfirmations, [pathname]);
+  return null;
+}
+
 export function App() {
   return (
     <NotificationProvider>
       <AppDialogs />
       <AuthProvider>
         <BrowserRouter>
+          <DismissConfirmationsOnNavigate />
           <Routes>
             {/* Public routes */}
             <Route path="/login" element={<Login />} />
