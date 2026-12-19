@@ -257,6 +257,45 @@ describe('Payroll page', () => {
       computed_net: 15000, net_difference, in_sync: false, status: 'matched',
     })]);
 
+    const deduct = async () => {
+      render(<><Payroll /><AppDialogs /></>);
+      fireEvent.click(await screen.findByRole('button', { name: /Deduct ₦2,000/ }));
+      await answer('Deduct');
+    };
+
+    it('does not let the previous month\'s refresh replace the month now shown', async () => {
+      let march!: (value: PayrollReconcileResult) => void;
+      let april!: (value: PayrollReconcileResult) => void;
+      vi.mocked(getSavedReconciliation)
+        .mockResolvedValueOnce(gap(2000))
+        .mockReturnValueOnce(new Promise((resolve) => { march = resolve; }))
+        .mockReturnValueOnce(new Promise((resolve) => { april = resolve; }));
+      await deduct();
+      await waitFor(() => expect(getSavedReconciliation).toHaveBeenCalledTimes(2));
+      fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+      await waitFor(() => expect(getSavedReconciliation).toHaveBeenCalledTimes(3));
+
+      await act(async () => march(gap(2000)));
+      await act(async () => april({ ...gap(0), month: 4 }));
+
+      expect(screen.getByText(/Schedule vs bank — April 2026/)).toBeInTheDocument();
+      expect(screen.queryByText(/Schedule vs bank — March 2026/)).not.toBeInTheDocument();
+    });
+
+    it('does not reload the previous month when a save finishes after moving on', async () => {
+      let save!: (value: { staff_id: number; other_deductions: number; net_salary: number }) => void;
+      vi.mocked(getSavedReconciliation).mockResolvedValueOnce(gap(2000));
+      vi.mocked(addOtherDeduction).mockReturnValue(new Promise((resolve) => { save = resolve; }));
+      await deduct();
+      await waitFor(() => expect(addOtherDeduction).toHaveBeenCalled());
+      fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+      await waitFor(() => expect(computePayroll).toHaveBeenLastCalledWith(2026, 4));
+
+      await act(async () => save({ staff_id: 1, other_deductions: 2000, net_salary: 13000 }));
+
+      expect(computePayroll).toHaveBeenLastCalledWith(2026, 4);
+    });
+
     it('reopens the schedule saved for the month without uploading anything', async () => {
       vi.mocked(getSavedReconciliation).mockResolvedValue({ ...gap(0), saved_at: '2026-03-30T10:00:00' });
       render(<><Payroll /><AppDialogs /></>);
