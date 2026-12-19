@@ -330,6 +330,7 @@ export function Transactions() {
         description={confirmDescription}
         confirmLabel="Delete"
         loading={deleting}
+        loadingLabel="Deleting…"
         onConfirm={handleConfirmed}
         onCancel={() => setConfirmOpen(false)}
       />
