@@ -211,16 +211,16 @@ export function Payroll() {
   // The schedule pays less than the directory expects: record the gap as an other deduction (saved), then re-compare.
   const deducting = useRef(false);
   const deductFromReconcile = async (staffId: number, amount: number) => {
-    const name = reconcile?.lines.find((l) => l.staff_id === staffId)?.staff_name ?? 'this staff member';
-    const confirmed = await confirmDialog(
-      `${formatCurrency(amount)} will be taken from ${name}'s ${MONTHS[month - 1]} ${year} pay as an other deduction.`,
-      { title: 'Add deduction?', confirmLabel: 'Deduct' },
-    );
-    if (!confirmed) return;
-    if (deducting.current) return; // a second click while the first is saving would deduct twice
+    if (deducting.current) return; // a second click while the dialog is open or saving would deduct twice
     deducting.current = true;
-    setError(null);
+    const name = reconcile?.lines.find((l) => l.staff_id === staffId)?.staff_name ?? 'this staff member';
     try {
+      const confirmed = await confirmDialog(
+        `${formatCurrency(amount)} will be taken from ${name}'s ${MONTHS[month - 1]} ${year} pay as an other deduction.`,
+        { title: 'Add deduction?', confirmLabel: 'Deduct' },
+      );
+      if (!confirmed) return;
+      setError(null);
       const saved = await addOtherDeduction(year, month, staffId, amount);
       // the row's typed override would otherwise keep the old value and be what Process sends
       setOverrides((o) => (o[staffId] ? { ...o, [staffId]: { ...o[staffId], other: saved.other_deductions } } : o));
