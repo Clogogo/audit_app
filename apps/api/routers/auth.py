@@ -5,6 +5,7 @@ User registration, login, and profile management
 import hashlib
 import logging
 import os
+import time
 import secrets
 from datetime import datetime, timedelta
 
@@ -102,9 +103,26 @@ def register(request: Request, data: UserRegister, background_tasks: BackgroundT
     return new_user
 
 
+# Registration is unauthenticated, so cap how often it can email admins: after one alert,
+# further ones are skipped for a while (admins still see the sidebar badge and the full
+# list in User Management). Per process, which is enough to blunt a flood.
+ADMIN_ALERT_COOLDOWN_SECONDS = 300
+_last_admin_alert: float | None = None
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
 def _notify_admins_of_new_account(db: Session, background_tasks: BackgroundTasks, new_user: User) -> None:
     """Email every active user who can approve accounts, after the response is sent so
     registration doesn't wait on the mail provider. One failed send must not skip the other admins."""
+    global _last_admin_alert
+    now = _now()
+    if _last_admin_alert is not None and now - _last_admin_alert < ADMIN_ALERT_COOLDOWN_SECONDS:
+        logger.info("Skipping admin alert for %s: one was sent in the last %ss", new_user.email, ADMIN_ALERT_COOLDOWN_SECONDS)
+        return
+    _last_admin_alert = now
     admin_emails = [
         email for (email,) in db.query(User.email).filter(
             User.is_active.is_(True),
