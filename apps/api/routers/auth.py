@@ -13,7 +13,7 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import PasswordResetToken, User
+from models import PasswordResetToken, Permission, Role, User
 from schemas import (
     UserRegister, UserLogin, Token, UserOut,
     ForgotPasswordRequest, ResetPasswordRequest, ChangePasswordRequest,
@@ -27,7 +27,9 @@ from utils.auth import (
     get_current_user,
 )
 from utils.audit import AuditLogger
-from utils.email import send_password_reset_email, send_welcome_email, send_password_changed_email
+from utils.email import (
+    send_admin_new_account_email, send_password_changed_email, send_password_reset_email, send_welcome_email,
+)
 from utils.rate_limit import limiter
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -96,7 +98,23 @@ def register(request: Request, data: UserRegister, db: Session = Depends(get_db)
         # fail the request.
         logger.exception("Failed to send welcome email")
 
+    _notify_admins_of_new_account(db, new_user)
     return new_user
+
+
+def _notify_admins_of_new_account(db: Session, new_user: User) -> None:
+    """Email every active user who can approve accounts. One failed send must not
+    fail registration or skip the other admins."""
+    admins = db.query(User).filter(
+        User.is_active.is_(True),
+        User.role.has(Role.permissions.any(Permission.key == "user_management")),
+    ).all()
+    frontend_url = (os.getenv("FRONTEND_URL") or "http://localhost:4200").rstrip("/")
+    for admin in admins:
+        try:
+            send_admin_new_account_email(admin.email, new_user.full_name, new_user.email, f"{frontend_url}/user-management")
+        except Exception:
+            logger.exception("Failed to email admin %s about new account", admin.email)
 
 
 @router.post("/login", response_model=Token)

@@ -32,3 +32,12 @@ def test_password_reset_email_escapes_reset_link():
     html_body = _sent_html(mock_post)
     assert "<script>alert(1)</script>" not in html_body
     assert "&lt;script&gt;" in html_body
+
+
+def test_admin_new_account_email_escapes_the_registrants_details():
+    from utils.email import send_admin_new_account_email
+    with patch("utils.email._send") as send:
+        send_admin_new_account_email("boss@example.com", "<script>x</script>", "a<b>@example.com", "http://app/user-management")
+    html_body = send.call_args.args[2]
+    assert "<script>" not in html_body and "a<b>" not in html_body
+    assert "http://app/user-management" in html_body
