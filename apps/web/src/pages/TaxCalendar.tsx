@@ -1,6 +1,8 @@
 import { useState, useMemo } from 'react';
 import { CalendarClock, ChevronLeft, ChevronRight, AlertCircle, Clock, CheckCircle2, Info, X } from 'lucide-react';
+import { Button } from '../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
+import { cn } from '../lib/utils';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -146,59 +148,97 @@ function eventStatus(year: number, month: number, day: number, today: Date): Sta
   return 'upcoming';
 }
 
-const DAYS_OF_WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTH_NAMES  = ['January','February','March','April','May','June',
                       'July','August','September','October','November','December'];
+
+const TAX_TYPES: TaxType[] = ['CIT', 'PAYE', 'VAT', 'WHT', 'Pension', 'NSITF', 'ITF', 'CAC', 'EDT'];
+const QUARTERS = [0, 1, 2, 3].map((q) => ({ name: `Q${q + 1}`, months: [1, 2, 3].map((i) => q * 3 + i) }));
+
+interface Selection { month: number; day: number; events: TaxEvent[] }
+
+interface MonthCardProps {
+  year: number;
+  month: number;
+  events: TaxEvent[];
+  today: Date;
+  selectedDay: number | null;
+  onSelect: (day: number, events: TaxEvent[]) => void;
+}
+
+function MonthCard({ year, month, events, today, selectedDay, onSelect }: MonthCardProps) {
+  const byDay = new Map<number, TaxEvent[]>();
+  for (const e of events) byDay.set(e.day, [...(byDay.get(e.day) ?? []), e]);
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const blanks = (new Date(year, month - 1, 1).getDay() + 6) % 7;
+  const isToday = (d: number) => d === today.getDate() && month === today.getMonth() + 1 && year === today.getFullYear();
+
+  return (
+    <Card>
+      <CardContent className="space-y-3 p-4">
+        <h2 className="text-center font-semibold">{MONTH_NAMES[month - 1]} {year}</h2>
+        <div className="grid grid-cols-7 gap-1 text-center text-sm tabular-nums">
+          {WEEKDAYS.map((w) => <span key={w} className="text-xs text-muted-foreground">{w}</span>)}
+          {Array.from({ length: blanks }, (_, i) => <span key={`blank-${i}`} />)}
+          {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => {
+            const dayEvents = byDay.get(d);
+            const todayMark = isToday(d) && 'underline decoration-2 underline-offset-4';
+            if (!dayEvents) {
+              return <span key={d} aria-current={isToday(d) ? 'date' : undefined} className={cn('rounded-md py-1', todayMark)}>{d}</span>;
+            }
+            const types = dayEvents.map((e) => e.taxType).join(', ');
+            return (
+              <button
+                key={d}
+                type="button"
+                title={types}
+                aria-label={`${MONTH_NAMES[month - 1]} ${d}: ${types}`}
+                aria-current={isToday(d) ? 'date' : undefined}
+                onClick={() => onSelect(d, dayEvents)}
+                className={cn(
+                  'rounded-md py-1 transition-opacity hover:opacity-80',
+                  TYPE_PILL[dayEvents[0].taxType],
+                  dayEvents.length > 1 && 'font-bold ring-2 ring-inset ring-foreground',
+                  selectedDay === d && 'outline outline-2 outline-offset-1 outline-primary',
+                  todayMark,
+                )}
+              >
+                {d}
+              </button>
+            );
+          })}
+        </div>
+        <ul className="space-y-1 text-xs">
+          {[...byDay].sort(([a], [b]) => a - b).map(([d, evs]) => (
+            <li key={d} className="flex gap-2">
+              <span className="w-5 shrink-0 font-semibold tabular-nums">{d}</span>
+              <span>{evs.map((e) => e.taxType).join(' · ')}</span>
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export function TaxCalendar() {
   const today = useMemo(() => new Date(), []);
 
-  const [viewYear,  setViewYear]  = useState(today.getFullYear());
-  const [viewMonth, setViewMonth] = useState(today.getMonth() + 1); // 1-12
-  const [selected,  setSelected]  = useState<{ day: number; events: TaxEvent[] } | null>(null);
+  const [viewYear, setViewYear] = useState(today.getFullYear());
+  const [quarter, setQuarter] = useState(Math.floor(today.getMonth() / 3));
+  const [selected, setSelected] = useState<Selection | null>(null);
   const [filterType, setFilterType] = useState<TaxType | 'ALL'>('ALL');
 
-  // Navigation
-  const prevMonth = () => {
-    if (viewMonth === 1) { setViewMonth(12); setViewYear(y => y - 1); }
-    else setViewMonth(m => m - 1);
-    setSelected(null);
-  };
-  const nextMonth = () => {
-    if (viewMonth === 12) { setViewMonth(1); setViewYear(y => y + 1); }
-    else setViewMonth(m => m + 1);
-    setSelected(null);
-  };
-  const goToday = () => {
-    setViewYear(today.getFullYear());
-    setViewMonth(today.getMonth() + 1);
-    setSelected(null);
-  };
+  const visible = useMemo(
+    () => ALL_EVENTS.filter((e) => filterType === 'ALL' || e.taxType === filterType),
+    [filterType],
+  );
 
-  // Calendar grid
-  const daysInMonth  = new Date(viewYear, viewMonth, 0).getDate();
-  const firstWeekDay = new Date(viewYear, viewMonth - 1, 1).getDay(); // 0=Sun
-
-  // Events for this month filtered
-  const monthEvents = useMemo(() => {
-    return ALL_EVENTS.filter(e =>
-      e.month === viewMonth &&
-      (filterType === 'ALL' || e.taxType === filterType)
-    );
-  }, [viewMonth, filterType]);
-
-  // Group events by day for quick lookup
-  const eventsByDay = useMemo(() => {
-    const map = new Map<number, TaxEvent[]>();
-    for (const ev of monthEvents) {
-      const arr = map.get(ev.day) ?? [];
-      arr.push(ev);
-      map.set(ev.day, arr);
-    }
-    return map;
-  }, [monthEvents]);
+  const changeYear = (delta: number) => { setViewYear((y) => y + delta); setSelected(null); };
+  const pickQuarter = (i: number) => { setQuarter(i); setSelected(null); };
+  const pickFilter = (t: TaxType) => { setFilterType(filterType === t ? 'ALL' : t); setSelected(null); };
 
   // Upcoming (next 30 days)
   const upcoming = useMemo(() => {
@@ -214,30 +254,15 @@ export function TaxCalendar() {
       .slice(0, 6);
   }, [viewYear, today]);
 
-  const TAX_TYPES: TaxType[] = ['CIT','PAYE','VAT','WHT','Pension','NSITF','ITF','CAC','EDT'];
-
-  // Build grid cells: leading blanks + days + trailing blanks
-  const totalCells = Math.ceil((firstWeekDay + daysInMonth) / 7) * 7;
-  const cells: Array<number | null> = [
-    ...Array(firstWeekDay).fill(null),
-    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
-    ...Array(totalCells - firstWeekDay - daysInMonth).fill(null),
-  ];
-
-  const isToday = (day: number) =>
-    day === today.getDate() &&
-    viewMonth === today.getMonth() + 1 &&
-    viewYear  === today.getFullYear();
-
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Page header */}
       <div>
-        <h1 className="text-2xl font-bold flex items-center gap-2">
+        <h1 className="flex items-center gap-2 text-2xl font-bold">
           <CalendarClock className="h-6 w-6 text-primary" />
           Tax Calendar
         </h1>
-        <p className="text-muted-foreground text-sm mt-1">
+        <p className="mt-1 text-sm text-muted-foreground">
           Nigerian tax filing deadlines — Dec 31 financial year-end
         </p>
       </div>
@@ -255,8 +280,8 @@ export function TaxCalendar() {
                   key={e.id}
                   type="button"
                   onClick={() => {
-                    setViewMonth(e.month);
-                    setSelected({ day: e.day, events: eventsByDay.get(e.day) ?? [e] });
+                    setQuarter(Math.floor((e.month - 1) / 3));
+                    setSelected({ month: e.month, day: e.day, events: ALL_EVENTS.filter(x => x.month === e.month && x.day === e.day) });
                   }}
                   className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-opacity hover:opacity-80 ${TYPE_BADGE[e.taxType]}`}
                 >
@@ -271,123 +296,57 @@ export function TaxCalendar() {
         </Card>
       )}
 
-      {/* Filter chips */}
-      <div className="flex flex-wrap gap-1.5 items-center">
-        <button
-          type="button"
-          onClick={() => setFilterType('ALL')}
-          className={`rounded-full px-3 py-0.5 text-xs font-medium border transition-colors ${filterType === 'ALL' ? 'bg-foreground text-background border-foreground' : 'border-border text-muted-foreground hover:bg-accent'}`}
-        >
-          All
-        </button>
-        {TAX_TYPES.map(t => (
+      {/* Quarter + year */}
+      <div className="flex flex-wrap items-center gap-2">
+        {QUARTERS.map((q, i) => (
+          <Button key={q.name} variant={i === quarter ? 'default' : 'outline'} aria-pressed={i === quarter} onClick={() => pickQuarter(i)}>
+            {q.name}
+          </Button>
+        ))}
+        <div className="ml-auto flex items-center gap-1">
+          <Button variant="outline" size="icon" aria-label="Previous year" onClick={() => changeYear(-1)}><ChevronLeft className="h-4 w-4" /></Button>
+          <span className="w-12 text-center text-sm font-semibold tabular-nums">{viewYear}</span>
+          <Button variant="outline" size="icon" aria-label="Next year" onClick={() => changeYear(1)}><ChevronRight className="h-4 w-4" /></Button>
+        </div>
+      </div>
+
+      {/* Legend (click a tax to show only that one) */}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {TAX_TYPES.map((t) => (
           <button
             key={t}
             type="button"
-            onClick={() => setFilterType(filterType === t ? 'ALL' : t)}
-            className={`rounded-full px-2.5 py-0.5 text-xs font-semibold border transition-all ${filterType === t ? TYPE_PILL[t] + ' border-transparent scale-105 shadow' : TYPE_BADGE[t] + ' opacity-70 hover:opacity-100'}`}
+            aria-pressed={filterType === t}
+            onClick={() => pickFilter(t)}
+            className={cn('rounded-md px-2 py-1 font-medium transition-opacity', TYPE_PILL[t], filterType !== 'ALL' && filterType !== t && 'opacity-40')}
           >
             {t}
           </button>
         ))}
+        <span className="rounded-md px-2 py-1 font-bold ring-2 ring-inset ring-foreground">Several due</span>
+        <span className="text-muted-foreground">Click a day for details</span>
       </div>
 
-      {/* Calendar card */}
-      <Card className="overflow-hidden">
-        {/* Month navigator */}
-        <div className="flex items-center justify-between px-4 py-3 border-b bg-muted/20">
-          <button type="button" aria-label="Previous month" onClick={prevMonth} className="rounded p-1.5 hover:bg-accent transition-colors">
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <div className="flex items-center gap-3">
-            <h2 className="text-base font-bold tracking-tight">
-              {MONTH_NAMES[viewMonth - 1]} {viewYear}
-            </h2>
-            <button
-              type="button"
-              onClick={goToday}
-              className="text-xs text-primary font-medium underline-offset-2 hover:underline"
-            >
-              Today
-            </button>
-          </div>
-          <button type="button" aria-label="Next month" onClick={nextMonth} className="rounded p-1.5 hover:bg-accent transition-colors">
-            <ChevronRight className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Day-of-week headers */}
-        <div className="grid grid-cols-7 border-b">
-          {DAYS_OF_WEEK.map(d => (
-            <div key={d} className="py-2 text-center text-xs font-semibold text-muted-foreground tracking-wide">
-              {d}
-            </div>
-          ))}
-        </div>
-
-        {/* Calendar grid */}
-        <div className="grid grid-cols-7">
-          {cells.map((day, idx) => {
-            const dayEvents = day ? (eventsByDay.get(day) ?? []) : [];
-            const isCurrentDay = day ? isToday(day) : false;
-            const isSelected   = day !== null && selected?.day === day;
-            const isBlank      = day === null;
-
-            return (
-              <div
-                key={idx}
-                onClick={() => {
-                  if (!day) return;
-                  setSelected(isSelected ? null : { day, events: dayEvents });
-                }}
-                className={[
-                  'min-h-[80px] border-r border-b p-1.5 transition-colors relative',
-                  isBlank   ? 'bg-muted/20 cursor-default' : 'cursor-pointer hover:bg-accent/40',
-                  isSelected && !isBlank ? 'bg-primary/8 ring-2 ring-inset ring-primary' : '',
-                  // last column — no right border
-                  (idx + 1) % 7 === 0 ? 'border-r-0' : '',
-                ].join(' ')}
-              >
-                {/* Day number */}
-                {day && (
-                  <div className={[
-                    'h-6 w-6 flex items-center justify-center rounded-full text-xs font-semibold mb-1',
-                    isCurrentDay
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-foreground',
-                  ].join(' ')}>
-                    {day}
-                  </div>
-                )}
-
-                {/* Event pills */}
-                <div className="space-y-0.5">
-                  {dayEvents.slice(0, 3).map(ev => (
-                    <div
-                      key={ev.id}
-                      className={`rounded px-1 py-0.5 text-[10px] font-semibold truncate leading-tight ${TYPE_PILL[ev.taxType]}`}
-                    >
-                      {ev.taxType}
-                    </div>
-                  ))}
-                  {dayEvents.length > 3 && (
-                    <div className="text-[10px] text-muted-foreground font-medium pl-1">
-                      +{dayEvents.length - 3} more
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </Card>
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {QUARTERS[quarter].months.map((m) => (
+          <MonthCard
+            key={m}
+            year={viewYear}
+            month={m}
+            events={visible.filter((e) => e.month === m)}
+            today={today}
+            selectedDay={selected?.month === m ? selected.day : null}
+            onSelect={(day, events) => setSelected(selected?.month === m && selected.day === day ? null : { month: m, day, events })}
+          />
+        ))}
+      </div>
 
       {/* Selected day detail panel */}
       {selected && selected.events.length > 0 && (
         <Card className="border-primary/30">
           <CardHeader className="pb-2 pt-4 flex flex-row items-center justify-between">
             <CardTitle className="text-sm font-semibold">
-              {MONTH_NAMES[viewMonth - 1]} {selected.day}, {viewYear}
+              {MONTH_NAMES[selected.month - 1]} {selected.day}, {viewYear}
               <span className="ml-2 text-xs text-muted-foreground font-normal">
                 — {selected.events.length} deadline{selected.events.length > 1 ? 's' : ''}
               </span>
