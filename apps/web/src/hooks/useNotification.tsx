@@ -50,7 +50,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   return (
     <NotificationContext.Provider value={value}>
       {children}
-      <div className="fixed top-4 right-4 z-50 space-y-2 max-w-md">
+      <div className="fixed top-20 right-4 z-50 space-y-2 max-w-md">
         {notifications.map((notif) => {
           const Icon = icons[notif.type];
           return (

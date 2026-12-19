@@ -12,14 +12,14 @@ const user: User = {
   created_at: '2026-01-01T00:00:00Z',
 };
 
-const open = () => fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
+const open = () => fireEvent.click(screen.getByRole('button', { name: /^Account menu for/ }));
 
 describe('UserMenu', () => {
   it('shows initials and reveals the profile and logout when opened', () => {
     const onLogout = vi.fn();
     render(<UserMenu user={user} onLogout={onLogout} />);
 
-    expect(screen.getByRole('button', { name: 'Account menu' })).toHaveTextContent('AO');
+    expect(screen.getByRole('button', { name: /^Account menu for/ })).toHaveTextContent('AO');
     expect(screen.queryByRole('button', { name: 'Log out' })).not.toBeInTheDocument();
 
     open();
@@ -37,7 +37,7 @@ describe('UserMenu', () => {
     open();
     fireEvent.keyDown(document, { key: 'Escape' });
     gone();
-    expect(screen.getByRole('button', { name: 'Account menu' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: /^Account menu for/ })).toHaveFocus();
 
     open();
     fireEvent.pointerDown(elsewhere);
@@ -50,6 +50,6 @@ describe('UserMenu', () => {
 
   it('falls back to the email when there is no name', () => {
     render(<UserMenu user={{ ...user, full_name: undefined, role: null }} onLogout={() => {}} />);
-    expect(screen.getByRole('button', { name: 'Account menu' })).toHaveTextContent('A');
+    expect(screen.getByRole('button', { name: /^Account menu for/ })).toHaveTextContent('A');
   });
 });

@@ -63,7 +63,7 @@ export function UserMenu({ user, onLogout }: UserMenuProps) {
         ref={trigger}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        aria-label="Account menu"
+        aria-label={`Account menu for ${name}`}
         aria-expanded={open}
         className="flex items-center gap-2 rounded-full border border-input p-1 pr-2 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
