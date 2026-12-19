@@ -16,8 +16,6 @@ import {
   Package,
   Menu,
   X,
-  LogOut,
-  User,
   ChevronDown,
   ChevronRight,
   Users,
@@ -43,8 +41,8 @@ import { cn } from '../lib/utils';
 import { useAuth } from '../contexts/AuthContext';
 import { hasPermission } from '../lib/permissions';
 import { usePendingAccounts, useSchoolProfile } from '../hooks';
-import { Button } from './ui/button';
 import { ThemeToggle } from './ThemeToggle';
+import { UserMenu } from './UserMenu';
 
 const topNavItems = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
@@ -522,28 +520,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
           ))}
         </nav>
 
-        {/* User info and logout */}
-        <div className="px-4 py-3 border-t bg-muted/20">
-          <div className="flex items-center gap-3 mb-2">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
-              <User className="h-4 w-4" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium truncate">{user?.full_name || 'User'}</p>
-              <p className="text-xs text-muted-foreground truncate">{user?.email}</p>
-            </div>
-            <ThemeToggle />
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="w-full"
-            onClick={handleLogout}
-          >
-            <LogOut className="h-3.5 w-3.5 mr-2" />
-            Logout
-          </Button>
-        </div>
       </>
     );
   }
@@ -602,6 +578,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <span className="truncate font-bold">{schoolName}</span>
           </div>
           <ThemeToggle />
+          <UserMenu user={user} onLogout={handleLogout} />
+        </header>
+
+        {/* Desktop top bar */}
+        <header className="hidden md:flex items-center justify-end gap-3 px-8 py-3 border-b bg-card sticky top-0 z-30">
+          <ThemeToggle />
+          <UserMenu user={user} onLogout={handleLogout} />
         </header>
 
         <main className="flex-1 overflow-auto">
