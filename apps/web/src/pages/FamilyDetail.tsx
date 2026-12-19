@@ -182,6 +182,7 @@ export function FamilyDetail() {
         description="The students stay. A family with money recorded can't be deleted."
         confirmLabel="Delete"
         loading={busy}
+        loadingLabel="Deleting…"
         onConfirm={() => run(async () => { await deleteFamily(family.id); navigate('/enrollment/families'); }, 'Could not delete the family.')}
         onCancel={() => setDeleting(false)}
       />

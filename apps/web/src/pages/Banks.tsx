@@ -120,6 +120,7 @@ export function Banks() {
         description={`Remove "${deleteTarget?.bank_name}${deleteTarget?.account_number ? ` (${deleteTarget.account_number})` : ''}" from your saved accounts. This does not affect existing transactions.`}
         confirmLabel="Delete"
         loading={deleting}
+        loadingLabel="Deleting…"
         onConfirm={handleConfirmDelete}
         onCancel={() => setConfirmOpen(false)}
       />

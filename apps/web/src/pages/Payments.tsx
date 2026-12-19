@@ -198,6 +198,7 @@ export function Payments() {
         description={deleting ? `${deleting.name} will be removed for ${deleting.target_name}.` : ''}
         confirmLabel="Delete"
         loading={deleteBusy}
+        loadingLabel="Deleting…"
         onConfirm={confirmDelete}
         onCancel={() => setDeleting(null)}
       />
