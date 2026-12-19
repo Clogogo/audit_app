@@ -157,6 +157,22 @@ def send_welcome_email(to_email: str, full_name: str | None = None) -> None:
     _send(to_email, "Welcome to FinanceAudit", body_html)
 
 
+def send_admin_new_account_email(to_email: str, new_name: str | None, new_email: str, review_link: str) -> None:
+    # name and email are user-controlled at registration — escape both.
+    who = html.escape(new_name or new_email.split("@")[0])
+    address = html.escape(new_email)
+    safe_link = html.escape(review_link, quote=True)
+    body_html = _card(
+        eyebrow="Approval needed",
+        heading="New account waiting for approval",
+        body=f"{who} ({address}) just registered and cannot sign in until an administrator enables the account.",
+        footnote=f"Button not working? Copy and paste this link into your browser: {safe_link}",
+        cta_label="Review account",
+        cta_link=safe_link,
+    )
+    _send(to_email, f"New FinanceAudit account to approve: {new_email}", body_html)
+
+
 def send_password_changed_email(to_email: str) -> None:
     body_html = _card(
         eyebrow="Security Notice",

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck, AlertCircle, XCircle, Pencil, Check } from 'lucide-react';
 import { listUsers, listRoles, updateUser } from '../api/client';
+import { broadcastUsersChanged } from '../hooks';
 import type { Role, User } from '../api/types';
 import { useAuth } from '../contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
@@ -35,6 +36,7 @@ export function UserManagement() {
     setError(null);
     try {
       await updateUser(target.id, { is_active: !target.is_active });
+      broadcastUsersChanged();
       load();
     } catch (err) {
       const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
