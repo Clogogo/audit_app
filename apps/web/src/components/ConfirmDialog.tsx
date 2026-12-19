@@ -17,6 +17,8 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   variant?: 'destructive' | 'default';
   loading?: boolean;
+  /** Shown on the confirm button while loading. */
+  loadingLabel?: string;
   /** A notice has nothing to cancel, only to acknowledge. */
   hideCancel?: boolean;
   onConfirm: () => void;
@@ -31,6 +33,7 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   variant = 'destructive',
   loading = false,
+  loadingLabel = 'Working…',
   hideCancel = false,
   onConfirm,
   onCancel,
@@ -54,7 +57,7 @@ export function ConfirmDialog({
             </Button>
           )}
           <Button variant={variant} onClick={onConfirm} disabled={loading}>
-            {loading ? 'Deleting…' : confirmLabel}
+            {loading ? loadingLabel : confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>
