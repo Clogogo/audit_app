@@ -86,3 +86,7 @@ def test_a_failed_admin_email_does_not_fail_registration_or_skip_other_admins(an
 
     assert resp.status_code == 201
     assert notify.call_count == 2
+
+
+def test_an_overlong_name_is_rejected(anon_client):
+    assert anon_client.post("/auth/register", json={**NEW, "full_name": "x" * 101}).status_code == 422

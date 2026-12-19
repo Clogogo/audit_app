@@ -9,7 +9,7 @@ export function broadcastUsersChanged() {
   window.dispatchEvent(new Event(CHANGED_EVENT));
 }
 
-/** How many registered accounts are still waiting for an admin to enable them. */
+/** How many accounts are inactive: new registrations waiting for an admin, plus any an admin disabled. */
 export function usePendingAccounts(enabled: boolean): number {
   const [count, setCount] = useState(0);
 

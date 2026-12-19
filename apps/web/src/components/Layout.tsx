@@ -106,7 +106,7 @@ function PendingBadge({ count }: { count: number }) {
   if (count === 0) return null;
   return (
     <span
-      aria-label={`${count} account${count === 1 ? '' : 's'} waiting for approval`}
+      aria-label={`${count} inactive account${count === 1 ? '' : 's'}`}
       className="rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-semibold leading-none text-destructive-foreground"
     >
       {count}

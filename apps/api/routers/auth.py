@@ -8,7 +8,7 @@ import os
 import secrets
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
@@ -44,7 +44,7 @@ def _hash_token(token: str) -> str:
 
 @router.post("/register", response_model=UserOut, status_code=201)
 @limiter.limit("5/minute")
-def register(request: Request, data: UserRegister, db: Session = Depends(get_db)):
+def register(request: Request, data: UserRegister, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """
     Register a new user account.
 
@@ -98,23 +98,31 @@ def register(request: Request, data: UserRegister, db: Session = Depends(get_db)
         # fail the request.
         logger.exception("Failed to send welcome email")
 
-    _notify_admins_of_new_account(db, new_user)
+    _notify_admins_of_new_account(db, background_tasks, new_user)
     return new_user
 
 
-def _notify_admins_of_new_account(db: Session, new_user: User) -> None:
-    """Email every active user who can approve accounts. One failed send must not
-    fail registration or skip the other admins."""
-    admins = db.query(User).filter(
-        User.is_active.is_(True),
-        User.role.has(Role.permissions.any(Permission.key == "user_management")),
-    ).all()
+def _notify_admins_of_new_account(db: Session, background_tasks: BackgroundTasks, new_user: User) -> None:
+    """Email every active user who can approve accounts, after the response is sent so
+    registration doesn't wait on the mail provider. One failed send must not skip the other admins."""
+    admin_emails = [
+        email for (email,) in db.query(User.email).filter(
+            User.is_active.is_(True),
+            User.role.has(Role.permissions.any(Permission.key == "user_management")),
+        )
+    ]
     frontend_url = (os.getenv("FRONTEND_URL") or "http://localhost:4200").rstrip("/")
-    for admin in admins:
+    background_tasks.add_task(
+        _send_admin_alerts, admin_emails, new_user.full_name, new_user.email, f"{frontend_url}/user-management",
+    )
+
+
+def _send_admin_alerts(admin_emails: list[str], name: str | None, email: str, link: str) -> None:
+    for admin_email in admin_emails:
         try:
-            send_admin_new_account_email(admin.email, new_user.full_name, new_user.email, f"{frontend_url}/user-management")
+            send_admin_new_account_email(admin_email, name, email, link)
         except Exception:
-            logger.exception("Failed to email admin %s about new account", admin.email)
+            logger.exception("Failed to email admin %s about new account", admin_email)
 
 
 @router.post("/login", response_model=Token)
