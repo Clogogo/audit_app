@@ -1,4 +1,4 @@
-import { within, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, within, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AppDialogs } from '../components/AppDialogs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Payroll } from './Payroll';
@@ -89,6 +89,21 @@ describe('Payroll page', () => {
     render(<Payroll />);
     expect(await processButton()).toBeDisabled();
     expect(screen.getByText(/Load the payroll schedule above/)).toBeInTheDocument();
+  });
+
+  it('keeps a freshly uploaded schedule when the older saved-schedule request answers late', async () => {
+    let answer!: (value: null) => void;
+    vi.mocked(getSavedReconciliation).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    vi.mocked(reconcilePayroll).mockResolvedValue(result([scheduleLine(1, 'Ada Obi', 15000), scheduleLine(2, 'Bola Eze', 20000)]));
+    render(<Payroll />);
+    await waitFor(() => expect(getSavedReconciliation).toHaveBeenCalled());
+    await loadSchedule();
+    const button = await processButton();
+    await waitFor(() => expect(button).toBeEnabled());
+
+    await act(async () => answer(null));
+
+    expect(await processButton()).toBeEnabled();
   });
 
   it('processes with the schedule once every pending teacher matches the schedule and the bank', async () => {

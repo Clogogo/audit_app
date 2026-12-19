@@ -136,7 +136,8 @@ export function Payroll() {
     load();
     // reopen the schedule saved for this month, compared with the bank and directory as they are now
     let current = true;
-    getSavedReconciliation(year, month).then((r) => { if (current) setReconcile(r); }).catch(() => undefined);
+    // a schedule uploaded while this was still loading is newer, so it wins
+    getSavedReconciliation(year, month).then((r) => { if (current) setReconcile((uploaded) => uploaded ?? r); }).catch(() => undefined);
     return () => { current = false; };
   }, [year, month, startResolved]);
 
