@@ -7,6 +7,7 @@ import { PermissionRoute } from '../components/PermissionRoute';
 import { HomeRoute } from '../components/HomeRoute';
 import { Layout } from '../components/Layout';
 import { LoadingScreen } from '../components/LoadingScreen';
+import { AppDialogs } from '../components/AppDialogs';
 import { Login } from '../pages/Login';
 import { Register } from '../pages/Register';
 import { ForgotPassword } from '../pages/ForgotPassword';
@@ -54,6 +55,7 @@ const Library = lazy(() => import('../pages/Library').then(m => ({ default: m.Li
 export function App() {
   return (
     <NotificationProvider>
+      <AppDialogs />
       <AuthProvider>
         <BrowserRouter>
           <Routes>

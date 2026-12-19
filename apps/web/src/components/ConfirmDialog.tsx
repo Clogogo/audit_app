@@ -1,4 +1,4 @@
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Info } from 'lucide-react';
 import { Button } from './ui/button';
 import {
   Dialog,
@@ -17,6 +17,8 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   variant?: 'destructive' | 'default';
   loading?: boolean;
+  /** A notice has nothing to cancel, only to acknowledge. */
+  hideCancel?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -29,27 +31,28 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   variant = 'destructive',
   loading = false,
+  hideCancel = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onCancel(); }}>
-      <DialogContent className="max-w-sm">
-        <DialogHeader>
-          <div className="flex items-center gap-3">
-            {variant === 'destructive' && (
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-destructive/10">
-                <AlertTriangle className="h-5 w-5 text-destructive" />
-              </div>
-            )}
-            <DialogTitle>{title}</DialogTitle>
+      <DialogContent className="w-[calc(100%-2rem)] max-w-md gap-5 rounded-2xl border-border/60 bg-card shadow-2xl sm:rounded-2xl">
+        <div className="flex items-start gap-4 pr-6">
+          <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${variant === 'destructive' ? 'bg-destructive/10 text-destructive' : 'bg-primary/10 text-primary'}`}>
+            {variant === 'destructive' ? <AlertTriangle className="h-5 w-5" /> : <Info className="h-5 w-5" />}
           </div>
-          <DialogDescription className="pt-1">{description}</DialogDescription>
-        </DialogHeader>
-        <DialogFooter className="gap-2 sm:gap-0">
-          <Button variant="outline" onClick={onCancel} disabled={loading}>
-            {cancelLabel}
-          </Button>
+          <DialogHeader className="space-y-2 text-left">
+            <DialogTitle className="leading-6">{title}</DialogTitle>
+            <DialogDescription className="whitespace-pre-line leading-relaxed">{description}</DialogDescription>
+          </DialogHeader>
+        </div>
+        <DialogFooter className="gap-2 sm:space-x-0">
+          {!hideCancel && (
+            <Button variant="outline" onClick={onCancel} disabled={loading}>
+              {cancelLabel}
+            </Button>
+          )}
           <Button variant={variant} onClick={onConfirm} disabled={loading}>
             {loading ? 'Deleting…' : confirmLabel}
           </Button>

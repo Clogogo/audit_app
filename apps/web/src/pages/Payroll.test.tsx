@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { within, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { AppDialogs } from '../components/AppDialogs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Payroll } from './Payroll';
 import { addOtherDeduction, computePayroll, createTeacherBonus, getSavedReconciliation, getBonusTypes, getNextPayrollMonth, getTerms, listStaffMembers, processPayroll, reconcilePayroll, updateStaffMember } from '../api/client';
@@ -193,6 +194,11 @@ describe('Payroll page', () => {
     expect(alert).toHaveTextContent('3,000.00 less than the schedule');
   });
 
+  const answer = async (button: string) => {
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: button }));
+  };
+
   describe('deactivating staff who are no longer employed', () => {
     const member = { id: 1, full_name: 'Ada Obi', role: null, bank_name: null, account_number: null, monthly_gross: 15000,
       start_date: null, end_date: null, is_active: true, notes: null, created_at: '', updated_at: '' } as StaffMember;
@@ -203,29 +209,29 @@ describe('Payroll page', () => {
     });
 
     it('deactivates in the directory after confirming, then reloads the month', async () => {
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
-      render(<Payroll />);
+      render(<><Payroll /><AppDialogs /></>);
       await screen.findByText('March 2026 Payroll');
       fireEvent.click((await screen.findAllByRole('button', { name: 'Deactivate' }))[0]);
+      await answer('Deactivate');
 
       await waitFor(() => expect(updateStaffMember).toHaveBeenCalledWith(1, expect.objectContaining({ full_name: 'Ada Obi', is_active: false })));
       await waitFor(() => expect(computePayroll).toHaveBeenCalledTimes(2));
     });
 
     it('does nothing when the confirmation is cancelled', async () => {
-      vi.spyOn(window, 'confirm').mockReturnValue(false);
-      render(<Payroll />);
+      render(<><Payroll /><AppDialogs /></>);
       await screen.findByText('March 2026 Payroll');
       fireEvent.click((await screen.findAllByRole('button', { name: 'Deactivate' }))[0]);
+      await answer('Cancel');
       expect(updateStaffMember).not.toHaveBeenCalled();
     });
 
     it('reports a failure instead of silently continuing', async () => {
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
       vi.mocked(updateStaffMember).mockRejectedValue(new Error('boom'));
-      render(<Payroll />);
+      render(<><Payroll /><AppDialogs /></>);
       await screen.findByText('March 2026 Payroll');
       fireEvent.click((await screen.findAllByRole('button', { name: 'Deactivate' }))[0]);
+      await answer('Deactivate');
       expect(await screen.findByRole('alert')).toHaveTextContent('Could not deactivate Ada Obi');
     });
   });
@@ -237,7 +243,7 @@ describe('Payroll page', () => {
 
     it('reopens the schedule saved for the month without uploading anything', async () => {
       vi.mocked(getSavedReconciliation).mockResolvedValue({ ...gap(0), saved_at: '2026-03-30T10:00:00' });
-      render(<Payroll />);
+      render(<><Payroll /><AppDialogs /></>);
       expect(await screen.findByText(/Schedule vs bank — March 2026/)).toHaveTextContent('saved');
       expect(getSavedReconciliation).toHaveBeenCalledWith(2026, 3);
       expect(reconcilePayroll).not.toHaveBeenCalled();
@@ -245,24 +251,24 @@ describe('Payroll page', () => {
 
     it('adds the gap as an other deduction after confirming, then re-compares', async () => {
       vi.mocked(getSavedReconciliation).mockResolvedValue(gap(2000));
-      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
-      render(<Payroll />);
+      render(<><Payroll /><AppDialogs /></>);
       fireEvent.click(await screen.findByRole('button', { name: /Deduct ₦2,000/ }));
+      expect(await screen.findByRole('dialog')).toHaveTextContent('Ada Obi');
+      await answer('Deduct');
       await waitFor(() => expect(addOtherDeduction).toHaveBeenCalledWith(2026, 3, 1, 2000));
-      expect(confirm.mock.calls[0][0]).toContain('Ada Obi');
       await waitFor(() => expect(getSavedReconciliation).toHaveBeenCalledTimes(2));
       expect(computePayroll).toHaveBeenCalledTimes(2);
     });
 
     it('does nothing when the deduction is not confirmed, and reports a failure', async () => {
       vi.mocked(getSavedReconciliation).mockResolvedValue(gap(2000));
-      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-      render(<Payroll />);
+      render(<><Payroll /><AppDialogs /></>);
       fireEvent.click(await screen.findByRole('button', { name: /Deduct ₦2,000/ }));
+      await answer('Cancel');
       expect(addOtherDeduction).not.toHaveBeenCalled();
-      confirm.mockReturnValue(true);
       vi.mocked(addOtherDeduction).mockRejectedValue(new Error('boom'));
       fireEvent.click(screen.getByRole('button', { name: /Deduct ₦2,000/ }));
+      await answer('Deduct');
       expect(await screen.findByRole('alert')).toHaveTextContent('Could not add the deduction for Ada Obi');
     });
   });

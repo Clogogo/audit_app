@@ -42,9 +42,9 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   };
 
   const colors = {
-    success: 'bg-green-50 border-green-200 text-green-800',
-    error: 'bg-red-50 border-red-200 text-red-800',
-    info: 'bg-blue-50 border-blue-200 text-blue-800',
+    success: 'text-green-600 dark:text-green-400',
+    error: 'text-destructive',
+    info: 'text-primary',
   };
 
   return (
@@ -56,15 +56,17 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           return (
             <div
               key={notif.id}
-              className={`${colors[notif.type]} border px-4 py-3 rounded-lg shadow-lg flex items-center gap-2 animate-in slide-in-from-right`}
+              role="status"
+              className="flex items-center gap-3 rounded-xl border border-border/60 bg-card px-4 py-3 text-sm text-card-foreground shadow-2xl animate-in slide-in-from-right"
             >
-              <Icon className="h-5 w-5 flex-shrink-0" />
+              <Icon className={`h-5 w-5 flex-shrink-0 ${colors[notif.type]}`} />
               <span className="flex-1">{notif.message}</span>
               <button
                 onClick={() =>
                   setNotifications((prev) => prev.filter((n) => n.id !== notif.id))
                 }
-                className="hover:opacity-70"
+                aria-label="Dismiss"
+                className="text-muted-foreground hover:text-foreground"
               >
                 <X className="h-4 w-4" />
               </button>

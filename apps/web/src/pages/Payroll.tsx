@@ -20,6 +20,7 @@ import { SchedulePanel } from '../components/payroll/SchedulePanel';
 import { checkRow, isBlocking, isNoted, scheduleLinesFor } from '../components/payroll/scheduleCheck';
 import type { RowCheck } from '../components/payroll/scheduleCheck';
 import { formatCurrency } from '../lib/utils';
+import { confirmDialog } from '../components/AppDialogs';
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -180,7 +181,11 @@ export function Payroll() {
 
   // For staff still in the directory who are no longer employed: they drop off payroll (past entries are kept)
   const deactivate = async (l: PayrollLine) => {
-    if (!window.confirm(`Deactivate ${l.full_name}? They will no longer appear in payroll until reactivated in the Staff Directory. Past payroll is kept.`)) return;
+    const confirmed = await confirmDialog(
+      `${l.full_name} will no longer appear in payroll until reactivated in the Staff Directory. Past payroll is kept.`,
+      { title: `Deactivate ${l.full_name}?`, confirmLabel: 'Deactivate', destructive: true },
+    );
+    if (!confirmed) return;
     try {
       const member = (await listStaffMembers()).find((m) => m.id === l.staff_id);
       if (!member) throw new Error('not found');
@@ -207,7 +212,11 @@ export function Payroll() {
   const deducting = useRef(false);
   const deductFromReconcile = async (staffId: number, amount: number) => {
     const name = reconcile?.lines.find((l) => l.staff_id === staffId)?.staff_name ?? 'this staff member';
-    if (!window.confirm(`Deduct ${formatCurrency(amount)} from ${name}'s ${MONTHS[month - 1]} ${year} pay as an other deduction?`)) return;
+    const confirmed = await confirmDialog(
+      `${formatCurrency(amount)} will be taken from ${name}'s ${MONTHS[month - 1]} ${year} pay as an other deduction.`,
+      { title: 'Add deduction?', confirmLabel: 'Deduct' },
+    );
+    if (!confirmed) return;
     if (deducting.current) return; // a second click while the first is saving would deduct twice
     deducting.current = true;
     setError(null);
