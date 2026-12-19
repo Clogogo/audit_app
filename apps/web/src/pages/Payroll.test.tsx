@@ -73,8 +73,9 @@ describe('Payroll page', () => {
   it('opens on the latest month whose payroll is not fully processed', async () => {
     render(<Payroll />);
     expect(await screen.findByText('March 2026 Payroll')).toBeInTheDocument();
+    // the heading renders before the effect that fetches the month
+    await waitFor(() => expect(computePayroll).toHaveBeenCalledWith(2026, 3));
     expect(computePayroll).toHaveBeenCalledTimes(1);
-    expect(computePayroll).toHaveBeenCalledWith(2026, 3);
   });
 
   it('falls back to the current month when the start month cannot be fetched', async () => {
