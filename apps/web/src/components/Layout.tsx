@@ -42,7 +42,7 @@ import {
 import { cn } from '../lib/utils';
 import { useAuth } from '../contexts/AuthContext';
 import { hasPermission } from '../lib/permissions';
-import { useSchoolProfile } from '../hooks';
+import { usePendingAccounts, useSchoolProfile } from '../hooks';
 import { Button } from './ui/button';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -102,6 +102,18 @@ const accessSubItems = [
   { to: '/role-management', icon: Shield, label: 'Role Management' },
 ];
 
+function PendingBadge({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <span
+      aria-label={`${count} inactive account${count === 1 ? '' : 's'}`}
+      className="rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-semibold leading-none text-destructive-foreground"
+    >
+      {count}
+    </span>
+  );
+}
+
 export function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -120,6 +132,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   );
 
   const canManageUsers = hasPermission(user, 'user_management');
+  const pendingAccounts = usePendingAccounts(canManageUsers);
   const visibleBottomNavItems = bottomNavItems.filter(({ permission }) => hasPermission(user, permission));
 
   const isTaxActive = location.pathname.startsWith('/tax');
@@ -456,6 +469,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             >
               <Lock className="h-4 w-4 shrink-0" />
               <span className="flex-1 text-left">Access</span>
+              <PendingBadge count={pendingAccounts} />
               {accessOpen
                 ? <ChevronDown className="h-3.5 w-3.5 shrink-0" />
                 : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
@@ -478,7 +492,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     }
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0" />
-                    {label}
+                    <span className="flex-1">{label}</span>
+                    {to === '/user-management' && <PendingBadge count={pendingAccounts} />}
                   </NavLink>
                 ))}
               </div>

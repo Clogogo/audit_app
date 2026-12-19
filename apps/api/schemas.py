@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from typing import Optional, Any
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 # ── Authentication ────────────────────────────────────────────────────────────
@@ -9,7 +9,7 @@ class UserRegister(BaseModel):
     """Schema for user registration."""
     email: EmailStr
     password: str
-    full_name: Optional[str] = None
+    full_name: Optional[str] = Field(default=None, max_length=100)
 
 
 class UserLogin(BaseModel):

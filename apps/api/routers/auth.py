@@ -5,15 +5,16 @@ User registration, login, and profile management
 import hashlib
 import logging
 import os
+import time
 import secrets
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import PasswordResetToken, User
+from models import PasswordResetToken, Permission, Role, User
 from schemas import (
     UserRegister, UserLogin, Token, UserOut,
     ForgotPasswordRequest, ResetPasswordRequest, ChangePasswordRequest,
@@ -27,7 +28,9 @@ from utils.auth import (
     get_current_user,
 )
 from utils.audit import AuditLogger
-from utils.email import send_password_reset_email, send_welcome_email, send_password_changed_email
+from utils.email import (
+    send_admin_new_account_email, send_password_changed_email, send_password_reset_email, send_welcome_email,
+)
 from utils.rate_limit import limiter
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -42,7 +45,7 @@ def _hash_token(token: str) -> str:
 
 @router.post("/register", response_model=UserOut, status_code=201)
 @limiter.limit("5/minute")
-def register(request: Request, data: UserRegister, db: Session = Depends(get_db)):
+def register(request: Request, data: UserRegister, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """
     Register a new user account.
 
@@ -96,7 +99,48 @@ def register(request: Request, data: UserRegister, db: Session = Depends(get_db)
         # fail the request.
         logger.exception("Failed to send welcome email")
 
+    _notify_admins_of_new_account(db, background_tasks, new_user)
     return new_user
+
+
+# Registration is unauthenticated, so cap how often it can email admins: after one alert,
+# further ones are skipped for a while (admins still see the sidebar badge and the full
+# list in User Management). Per process, which is enough to blunt a flood.
+ADMIN_ALERT_COOLDOWN_SECONDS = 300
+_last_admin_alert: float | None = None
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+def _notify_admins_of_new_account(db: Session, background_tasks: BackgroundTasks, new_user: User) -> None:
+    """Email every active user who can approve accounts, after the response is sent so
+    registration doesn't wait on the mail provider. One failed send must not skip the other admins."""
+    global _last_admin_alert
+    now = _now()
+    if _last_admin_alert is not None and now - _last_admin_alert < ADMIN_ALERT_COOLDOWN_SECONDS:
+        logger.info("Skipping admin alert for %s: one was sent in the last %ss", new_user.email, ADMIN_ALERT_COOLDOWN_SECONDS)
+        return
+    _last_admin_alert = now
+    admin_emails = [
+        email for (email,) in db.query(User.email).filter(
+            User.is_active.is_(True),
+            User.role.has(Role.permissions.any(Permission.key == "user_management")),
+        )
+    ]
+    frontend_url = (os.getenv("FRONTEND_URL") or "http://localhost:4200").rstrip("/")
+    background_tasks.add_task(
+        _send_admin_alerts, admin_emails, new_user.full_name, new_user.email, f"{frontend_url}/user-management",
+    )
+
+
+def _send_admin_alerts(admin_emails: list[str], name: str | None, email: str, link: str) -> None:
+    for admin_email in admin_emails:
+        try:
+            send_admin_new_account_email(admin_email, name, email, link)
+        except Exception:
+            logger.exception("Failed to email admin %s about new account", admin_email)
 
 
 @router.post("/login", response_model=Token)
