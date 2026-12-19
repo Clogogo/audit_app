@@ -89,7 +89,14 @@ export function Payroll() {
   // success) gets a new one.
   const [processIdempotencyKey, setProcessIdempotencyKey] = useState<string>(() => crypto.randomUUID());
 
+  // A save or refresh started on one month can finish after the user has moved to another;
+  // whatever it brings back for the old month must not land on the new one.
+  const shownMonth = useRef('');
+  shownMonth.current = `${year}-${month}`;
+  const stillShowing = () => shownMonth.current === `${year}-${month}`;
+
   const load = (preserveEdits = false) => {
+    if (!stillShowing()) return;
     setLoading(true);
     setError(null);
     setProcessIssues([]);
@@ -97,6 +104,7 @@ export function Payroll() {
     setProcessIdempotencyKey(crypto.randomUUID());
     computePayroll(year, month)
       .then((data) => {
+        if (!stillShowing()) return;
         setLines(data);
         if (!preserveEdits) {
           // Fresh month load — initialise overrides from server values
@@ -116,8 +124,8 @@ export function Payroll() {
           });
         }
       })
-      .catch(() => setError('Failed to load payroll data'))
-      .finally(() => setLoading(false));
+      .catch(() => { if (stillShowing()) setError('Failed to load payroll data'); })
+      .finally(() => { if (stillShowing()) setLoading(false); });
   };
 
   useEffect(() => {
@@ -136,11 +144,14 @@ export function Payroll() {
     load();
     // reopen the schedule saved for this month, compared with the bank and directory as they are now
     let current = true;
-    getSavedReconciliation(year, month).then((r) => { if (current) setReconcile(r); }).catch(() => undefined);
+    // a schedule uploaded while this was still loading is newer, so it wins
+    getSavedReconciliation(year, month).then((r) => { if (current) setReconcile((uploaded) => uploaded ?? r); }).catch(() => undefined);
     return () => { current = false; };
   }, [year, month, startResolved]);
 
-  const refreshReconcile = () => getSavedReconciliation(year, month).then(setReconcile).catch(() => undefined);
+  const refreshReconcile = () => getSavedReconciliation(year, month)
+    .then((r) => { if (stillShowing()) setReconcile(r); })
+    .catch(() => undefined);
 
   const addMatchedStaffToDirectory = async (member: StaffMemberIn) => {
     const existing = (await listStaffMembers()).find((staff) => staffNameKey(staff.full_name) === staffNameKey(member.full_name));
