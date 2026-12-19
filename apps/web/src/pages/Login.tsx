@@ -23,14 +23,14 @@ export function Login() {
 
     try {
       await login(email, password);
-      notify.success('✅ Welcome back! Login successful.');
+      notify.success('Welcome back');
       navigate('/');
     } catch (err: any) {
       // Handle different error types
       if (err.response?.status === 401) {
-        notify.error('🔒 Incorrect email or password. Please try again.');
+        notify.error('Incorrect email or password');
       } else if (err.response?.status === 403) {
-        notify.error('⚠️ Your account is not active. Ask an administrator to enable it.');
+        notify.error('Your account isn’t active yet. Ask an administrator to enable it.');
       } else if (err.response?.data?.detail) {
         const detail = err.response.data.detail;
 
@@ -38,15 +38,15 @@ export function Login() {
         if (Array.isArray(detail)) {
           const emailError = detail.find((e: any) => e.loc?.includes('email'));
           if (emailError) {
-            notify.error('📧 Please enter a valid email address.');
+            notify.error('Enter a valid email address');
           } else {
-            notify.error(`❌ ${detail[0].msg || 'Invalid input'}`);
+            notify.error(detail[0].msg || 'Invalid input');
           }
         } else {
-          notify.error(`❌ ${detail}`);
+          notify.error(String(detail));
         }
       } else {
-        notify.error('❌ Login failed. Please check your connection and try again.');
+        notify.error('Couldn’t sign in. Check your connection and try again.');
       }
     } finally {
       setLoading(false);
