@@ -89,3 +89,5 @@ strix_runs/
 docs/mcp-server-plan.md
 AGENTS.md
 
+# Server logs
+*.log

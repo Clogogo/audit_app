@@ -847,6 +847,16 @@ def download_computed_statements(
 
 # ── Excel generation ──────────────────────────────────────────────────────────
 
+def _formulas_to_text(wb) -> None:
+    """This export writes no formulas of its own, so any cell openpyxl read as one
+    came from user text (category, asset name...) starting with "="."""
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+
+
 def _generate_excel(data: dict) -> io.BytesIO:
     pl  = data["profit_loss"]
     fp  = data["financial_position"]
@@ -1423,6 +1433,7 @@ def _generate_excel(data: dict) -> io.BytesIO:
     _build_declaration_sheet(ws_decl)
 
     buf = io.BytesIO()
+    _formulas_to_text(wb)
     wb.save(buf)
     buf.seek(0)
     return buf

@@ -4,6 +4,7 @@ Reconciliation engine: auto-match + manual match + export
 import io
 import json
 from datetime import timedelta
+from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from utils.auth import require_permission
@@ -241,7 +242,7 @@ def export_reconciliation(
     doc = SimpleDocTemplate(buffer, pagesize=landscape(letter))
     styles = getSampleStyleSheet()
     elements = [
-        Paragraph(f"Reconciliation Report — {stmt.bank_name}", styles["Title"]),
+        Paragraph(f"Reconciliation Report — {escape(stmt.bank_name)}", styles["Title"]),
         Paragraph(f"Statement ID: {stmt_id} | Generated: {__import__('datetime').datetime.now().strftime('%Y-%m-%d')}", styles["Normal"]),
         Spacer(1, 12),
     ]
