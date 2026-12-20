@@ -7,6 +7,7 @@ import datetime
 from collections import defaultdict
 from datetime import date
 from typing import Optional
+from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, Query
 from utils.auth import require_permission
@@ -147,6 +148,7 @@ def export_audit_report(
     from utils.account_suggestions import NON_TRADING
     school_name, logo_bytes = get_branding(db)
     SCHOOL = school_name or "Marvellous Lite Schools Ltd"
+    school = escape(SCHOOL)  # Paragraph reads its text as markup; plain strings elsewhere do not
     NAVY   = colors.HexColor("#1e3a5f")
     LIGHT  = colors.HexColor("#f0f4ff")
     GREEN  = colors.HexColor("#16a34a")
@@ -231,7 +233,7 @@ def export_audit_report(
 
     def wrap(text: str) -> Paragraph:
         """Wrap description text so long strings flow within the cell."""
-        return Paragraph(str(text), desc_style)
+        return Paragraph(escape(str(text)), desc_style)
 
     def tbl_style(extra=None):
         """Base table style using the unicode font so ₦ renders in all cells."""
@@ -267,7 +269,7 @@ def export_audit_report(
         logo_img.hAlign = "CENTER"
         E += [logo_img, Spacer(1, 0.6 * cm)]
     E += [
-        Paragraph(SCHOOL, S["cover_school"]),
+        Paragraph(school, S["cover_school"]),
         HRFlowable(width="60%", thickness=2, color=NAVY, spaceBefore=4, spaceAfter=20),
         Paragraph("INDEPENDENT AUDITOR'S REPORT", S["cover_title"]),
         Paragraph(f"Financial Period: {period_label}", S["cover_period"]),
@@ -285,11 +287,11 @@ def export_audit_report(
     # PAGE 2 — Auditor's Report
     E += [
         Paragraph("INDEPENDENT AUDITOR'S REPORT", S["section"]),
-        Paragraph(f"To the Management of {SCHOOL}", S["body"]),
+        Paragraph(f"To the Management of {school}", S["body"]),
         Spacer(1, 0.2 * cm),
         Paragraph("<b>Report on the Financial Statements</b>", S["body"]),
         Paragraph(
-            f"We have examined the financial records of {SCHOOL} for the period {period_label}. "
+            f"We have examined the financial records of {school} for the period {period_label}. "
             "The financial statements have been prepared on the basis of transactions recorded in the "
             "school's accounting system and comprise the Statement of Comprehensive Income, schedules "
             "of income and expenditure, and supporting transaction listings.",
@@ -321,7 +323,7 @@ def export_audit_report(
     if opinion == "unqualified":
         E.append(Paragraph(
             f"In our opinion, the financial statements present fairly, in all material respects, the financial "
-            f"performance of {SCHOOL} for the period {period_label}, in accordance with the accounting "
+            f"performance of {school} for the period {period_label}, in accordance with the accounting "
             f"records maintained by the school.",
             S["body"],
         ))
@@ -329,14 +331,14 @@ def export_audit_report(
         E.append(Paragraph(
             f"Except for the matter described in the Basis for Qualified Opinion paragraph below, in our "
             f"opinion, the financial statements present fairly, in all material respects, the financial "
-            f"performance of {SCHOOL} for the period {period_label}.",
+            f"performance of {school} for the period {period_label}.",
             S["body"],
         ))
         if qualification_note:
             E += [
                 Spacer(1, 0.2 * cm),
                 Paragraph("<b>Basis for Qualified Opinion</b>", S["body"]),
-                Paragraph(qualification_note, S["body"]),
+                Paragraph(escape(qualification_note), S["body"]),
             ]
 
     E += [
@@ -354,7 +356,7 @@ def export_audit_report(
     # PAGE 3 — Statement of Comprehensive Income
     E += [
         Paragraph("STATEMENT OF COMPREHENSIVE INCOME", S["section"]),
-        Paragraph(f"{SCHOOL}  |  Period: {period_label}", S["label"]),
+        Paragraph(f"{school}  |  Period: {period_label}", S["label"]),
         Spacer(1, 0.3 * cm),
     ]
 
@@ -411,7 +413,7 @@ def export_audit_report(
     if monthly:
         E += [
             Paragraph("MONTHLY INCOME & EXPENDITURE SUMMARY", S["section"]),
-            Paragraph(f"{SCHOOL}  |  Period: {period_label}", S["label"]),
+            Paragraph(f"{school}  |  Period: {period_label}", S["label"]),
             Spacer(1, 0.3 * cm),
         ]
         m_data = [[
@@ -445,7 +447,7 @@ def export_audit_report(
     # PAGE 5 — Income Schedule
     E += [
         Paragraph("SCHEDULE OF INCOME", S["section"]),
-        Paragraph(f"{SCHOOL}  |  Period: {period_label}", S["label"]),
+        Paragraph(f"{school}  |  Period: {period_label}", S["label"]),
         Spacer(1, 0.3 * cm),
     ]
     inc_data = [["Date", "Description", "Category", "Bank", f"Amount ({NAIRA})"]]
@@ -472,7 +474,7 @@ def export_audit_report(
     # PAGE 6 — Expenditure Schedule
     E += [
         Paragraph("SCHEDULE OF EXPENDITURE", S["section"]),
-        Paragraph(f"{SCHOOL}  |  Period: {period_label}", S["label"]),
+        Paragraph(f"{school}  |  Period: {period_label}", S["label"]),
         Spacer(1, 0.3 * cm),
     ]
     exp_data = [["Date", "Description", "Category", "Bank", f"Amount ({NAIRA})"]]

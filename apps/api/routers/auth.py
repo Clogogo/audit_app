@@ -242,6 +242,11 @@ def forgot_password(request: Request, data: ForgotPasswordRequest, db: Session =
     return {"message": "If that email is registered, a password reset link has been sent."}
 
 
+def _end_reset_links(db: Session, user_id: int) -> None:
+    """A new password makes every reset link emailed before it useless."""
+    db.execute(update(PasswordResetToken).where(PasswordResetToken.user_id == user_id).values(used=True))
+
+
 @router.post("/reset-password", status_code=status.HTTP_200_OK)
 @limiter.limit("5/minute")
 def reset_password(request: Request, data: ResetPasswordRequest, db: Session = Depends(get_db)):
@@ -294,6 +299,7 @@ def reset_password(request: Request, data: ResetPasswordRequest, db: Session = D
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token")
 
     user.hashed_password = hash_password(data.new_password)
+    _end_reset_links(db, user.id)
     AuditLogger.log_action(db, "user", user.id, "reset_password")
     db.commit()
 
@@ -336,6 +342,7 @@ def change_password(
         )
 
     current_user.hashed_password = hash_password(data.new_password)
+    _end_reset_links(db, current_user.id)
     AuditLogger.log_action(db, "user", current_user.id, "change_password")
     db.commit()
 
