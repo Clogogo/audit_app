@@ -64,4 +64,24 @@ describe('School requests page', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load school requests');
   });
+
+  it('locks every request while one decision is being saved', async () => {
+    vi.mocked(listSchoolRequests).mockResolvedValue([request, { ...request, id: 4, name: 'Other School' }]);
+    vi.mocked(approveSchoolRequest).mockReturnValue(new Promise(() => {}));
+    render(<SchoolRequests />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve Devine School' }));
+
+    await waitFor(() => expect(approveSchoolRequest).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Approve Other School' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reject Other School' })).toBeDisabled();
+  });
+
+  it('reloads the list when a decision fails, so a handled request disappears', async () => {
+    vi.mocked(approveSchoolRequest).mockRejectedValue({ response: { data: { detail: 'Already handled.' } } });
+    render(<SchoolRequests />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve Devine School' }));
+
+    await waitFor(() => expect(listSchoolRequests).toHaveBeenCalledTimes(2));
+    expect(notify.error).toHaveBeenCalledWith('Already handled.');
+  });
 });

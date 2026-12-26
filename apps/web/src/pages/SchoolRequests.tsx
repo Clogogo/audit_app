@@ -11,7 +11,7 @@ export function SchoolRequests() {
   const notify = useNotification();
   const [requests, setRequests] = useState<SchoolRequest[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(
     () => listSchoolRequests()
@@ -27,14 +27,14 @@ export function SchoolRequests() {
     question: string, confirmLabel: string, destructive: boolean,
   ) => {
     if (!(await confirmDialog(question, { title: `${confirmLabel} ${request.name}?`, confirmLabel, destructive }))) return;
-    setBusyId(request.id);
+    setBusy(true);
     try {
       notify.success((await action(request.id)).message);
-      await load();
     } catch (err: any) {
       notify.error(err.response?.data?.detail || 'Could not update the request. Please try again.');
     } finally {
-      setBusyId(null);
+      await load(); // also after a failure: someone else may have handled it
+      setBusy(false);
     }
   };
 
@@ -68,7 +68,7 @@ export function SchoolRequests() {
                 <div className="flex gap-2">
                   <Button
                     size="sm" aria-label={`Approve ${request.name}`}
-                    disabled={!request.email_verified || busyId === request.id}
+                    disabled={!request.email_verified || busy}
                     onClick={() => decide(request, approveSchoolRequest,
                       `${request.registrant_email} becomes its administrator and can sign in.`, 'Approve', false)}
                   >
@@ -76,7 +76,7 @@ export function SchoolRequests() {
                   </Button>
                   <Button
                     size="sm" variant="outline" aria-label={`Reject ${request.name}`}
-                    disabled={busyId === request.id}
+                    disabled={busy}
                     onClick={() => decide(request, rejectSchoolRequest,
                       'The request and its account are deleted, and the school name becomes available again.', 'Reject', true)}
                   >

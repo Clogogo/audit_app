@@ -15,7 +15,8 @@ class RegistrationError(Exception):
 
 
 def _pending_school(db: Session, school_id: int) -> School:
-    school = db.get(School, school_id)
+    # Locked until commit, so a second decision waits and then sees the first one's result.
+    school = db.get(School, school_id, with_for_update=True)
     if school is None or not school.registration_pending:
         raise RegistrationError(404, "That school is not a pending registration.")
     return school
