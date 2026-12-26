@@ -22,8 +22,13 @@ The backend deploy job polls the Render API until the new deploy reports `live` 
 ## Branching & release flow
 
 ```
-feature/* ──PR──▶ main ──auto-deploy──▶ production
+feature/* ──PR──▶ staging ──test──▶ PR ──▶ main ──auto-deploy──▶ production
 ```
+
+- **`staging`** — every change lands here first. A push deploys the web app to
+  https://audit-app-git-staging-mls-b5ba.vercel.app (Vercel preview, sign-in required) and the API to
+  the Render service `audit_app_staging`, which uses the Neon `staging` database branch: a copy of
+  production, so treat its data as real. Promote by opening a pull request from `staging` to `main`.
 
 - **`main`** — production. Changes go in through a pull request, which needs:
   - the four CI checks: `Backend — checks`, `Backend — tests (Postgres)`, `Frontend — build`, `Frontend — tests`

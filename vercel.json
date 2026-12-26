@@ -1,5 +1,5 @@
 {
-  "buildCommand": "cd apps/web && VITE_API_URL=\"${VITE_API_URL:-https://audit-app-yw5z.onrender.com}\" npx vite build",
+  "buildCommand": "bash scripts/vercel-build.sh",
   "outputDirectory": "dist/apps/web",
   "installCommand": "npm install",
   "rewrites": [
