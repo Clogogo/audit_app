@@ -72,3 +72,11 @@ def test_paye_return_for_2025_uses_the_2025_rules(client, db_session):
 
     assert out["sections"][0]["rows"][0]["tax"] == round(155_600 / 12, 2)
     assert any("2025" in note or "before 2026" in note for note in out["assumptions"])
+
+
+def test_a_range_covering_both_sets_of_rules_says_so(client):
+    def warnings(start, end):
+        return client.get("/tax/summary", params={"start_date": start, "end_date": end}).json()["warnings"]
+
+    assert any("2025 and 2026" in w for w in warnings("2025-07-01", "2026-06-30"))
+    assert not any("2025 and 2026" in w for w in warnings("2026-01-01", "2026-12-31"))

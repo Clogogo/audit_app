@@ -19,7 +19,7 @@ from sqlalchemy import extract
 from database import get_db
 from models import Transaction, Asset
 from routers.assets import calc_nbv, calc_period_dep
-from utils.tax_rules import cit
+from utils.tax_rules import NEW_RULES_FROM, cit
 from utils.transaction_splits import effective_transaction_filter
 
 router = APIRouter(prefix="/tax", tags=["tax"], dependencies=[Depends(require_permission("tax"))])
@@ -242,6 +242,10 @@ def _build_summary(
     period_end = end_date if start_date and end_date else date(year or date.today().year, 12, 31)
     fixed_assets = sum(calc_nbv(a, period_end) for a in all_assets if a.purchase_date <= period_end)
     company_tax = cit(total_revenue, fixed_assets, adjusted_profit, period_end)
+    if start_date and end_date and start_date < NEW_RULES_FROM <= end_date:
+        company_tax["warnings"].append(
+            "This range covers 2025 and 2026, which have different rules; the 2026 rules are applied to all of it. "
+            "Run each accounting period separately.")
     if start_date and end_date and (end_date - start_date).days < 364:
         company_tax["warnings"].append("Company size is judged on a full year's turnover; this period is shorter.")
 
