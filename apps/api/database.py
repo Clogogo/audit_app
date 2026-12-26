@@ -120,6 +120,9 @@ def initialize_database() -> None:
             "teacher_id INTEGER",
         ],
         "student_payments": [
+            "receipt_number VARCHAR(30)",
+            "receipt_data TEXT",
+            "receipt_mime VARCHAR(50)",
             "payment_type VARCHAR(30) DEFAULT 'school_fee'",
             "charge_id INTEGER",
             "family_id INTEGER",
@@ -234,6 +237,13 @@ def initialize_database() -> None:
             "CREATE INDEX IF NOT EXISTS ix_transactions_split_parent_id ON transactions (split_parent_id)"
         ))
         connection.commit()
+
+        if "student_payments" in existing_tables:
+            connection.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_student_payments_receipt_number "
+                "ON student_payments (school_id, receipt_number)"
+            ))
+            connection.commit()
 
         # Backstop the app-layer duplicate-transaction-link check on school
         # loans with a real DB constraint (nullable unique — multiple NULLs

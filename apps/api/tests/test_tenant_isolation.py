@@ -20,6 +20,7 @@ from models import (
 )
 from utils.auth import create_access_token, hash_password, token_claims
 from utils.school_names import normalize_school_name
+from tests.test_payment_checklist import _payment, _upload
 
 SECRET = "ALPHA-SECRET"
 
@@ -193,3 +194,20 @@ def test_restart_does_not_add_another_schools_users_to_school_1(two_schools):
         user = db.query(User).filter(User.email == "admin@bravo.example").one()
         schools = [m.school_id for m in db.query(SchoolMembership).filter_by(user_id=user.id)]
     assert schools == [2]
+
+
+def test_another_school_cannot_see_or_change_receipts(two_schools):
+    alpha, bravo, _ = two_schools
+    client = TestClient(app)
+    client.headers.update(alpha)
+    with SessionLocal() as db:
+        db.info["school_id"] = 1
+        payment_id, _ = _payment(client, db, name="Alpha Pupil")
+    assert _upload(client, payment_id).status_code == 200
+
+    client.headers.update(bravo)
+
+    assert "Alpha Pupil" not in client.get("/payment-checklist").text
+    assert client.get(f"/payment-checklist/{payment_id}/receipt").status_code == 404
+    assert _upload(client, payment_id, "999999").status_code == 404
+
