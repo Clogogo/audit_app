@@ -41,4 +41,19 @@ describe('Login page notifications', () => {
     signIn();
     await waitFor(() => expect(notify.error).toHaveBeenCalledWith('Couldn’t sign in. Check your connection and try again.'));
   });
+
+  it('sends an unactivated account to the activate page without a notification', async () => {
+    login.mockRejectedValue({ response: { status: 403, data: { detail: 'Verify your email address before signing in.' } } });
+    signIn();
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/check-email', { state: { email: 'a@b.com' } }));
+    expect(notify.error).not.toHaveBeenCalled();
+  });
+
+  it('still explains a wait for administrator approval on the sign-in page', async () => {
+    const detail = 'Your account is not active yet. Ask a school administrator to enable it.';
+    login.mockRejectedValue({ response: { status: 403, data: { detail } } });
+    signIn();
+    await waitFor(() => expect(notify.error).toHaveBeenCalledWith(detail));
+    expect(navigate).not.toHaveBeenCalled();
+  });
 });

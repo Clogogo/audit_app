@@ -70,6 +70,7 @@ def _mock_email_sending():
         patch("routers.auth.send_password_reset_email"),
         patch("routers.auth.send_email_verification_email"),
         patch("routers.auth.send_password_changed_email"),
+        patch("routers.auth.send_school_request_email"),
     ):
         yield
 

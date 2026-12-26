@@ -35,6 +35,7 @@ from utils.audit import AuditLogger
 from utils.email import (
     send_admin_new_account_email, send_email_verification_email,
     send_password_changed_email, send_password_reset_email,
+    send_school_request_email,
 )
 from utils.rate_limit import limiter
 from utils.school_names import clean_school_name, normalize_school_name
@@ -68,9 +69,29 @@ def _new_email_verification_token(db: Session, user_id: int, school_id: int, new
     return raw_token
 
 
-def _send_email_verification(user: User, raw_token: str) -> None:
+def _frontend_link(path: str) -> str:
+    """An absolute address in the web app, for use in an email."""
     frontend_url = (os.getenv("FRONTEND_URL") or "http://localhost:4200").rstrip("/")
-    send_email_verification_email(user.email, f"{frontend_url}/verify-email?token={raw_token}")
+    link = f"{frontend_url}{path}"
+    # Staging only: the preview host sits behind Vercel Authentication, and this
+    # shareable-link key lets the person opening the email through it.
+    share_key = os.getenv("VERCEL_SHARE_KEY")
+    if share_key:
+        link = f"{link}{'&' if '?' in link else '?'}_vercel_share={share_key}"
+    return link
+
+
+def _send_email_verification(user: User, raw_token: str) -> None:
+    send_email_verification_email(user.email, _frontend_link(f"/verify-email?token={raw_token}"))
+
+
+def _send_school_request_alerts(owner_emails: list[str], school: str, name: str | None, email: str) -> None:
+    link = _frontend_link("/school-requests")
+    for owner_email in owner_emails:
+        try:
+            send_school_request_email(owner_email, school, name, email, link)
+        except Exception:
+            logger.exception("Failed to email owner %s about a new school", owner_email)
 
 
 def _log_user_action_for_memberships(
@@ -241,7 +262,12 @@ def register(
 
 @router.post("/verify-email")
 @limiter.limit("10/minute")
-def verify_email(request: Request, data: VerifyEmailRequest, db: Session = Depends(get_db)):
+def verify_email(
+    request: Request,
+    data: VerifyEmailRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     """Consume a one-time email link; newly registered schools await owner review."""
     token_hash = _hash_token(data.token)
     # The link alone is not enough: someone could have signed up with another
@@ -278,6 +304,13 @@ def verify_email(request: Request, data: VerifyEmailRequest, db: Session = Depen
     AuditLogger.log_action(db, "user", user.id, "email_verified")
     db.commit()
     if token_row.new_school_registration:
+        # Only now can the owner act: an unconfirmed request cannot be approved.
+        owner_emails = [email for (email,) in db.query(User.email).filter(
+            User.is_platform_admin.is_(True), User.is_active.is_(True),
+        )]
+        background_tasks.add_task(
+            _send_school_request_alerts, owner_emails, school.name, user.full_name, user.email,
+        )
         return {"message": "Email verified. Your school registration is pending application-owner review."}
     return {"message": "Email verified. A school administrator must approve your access before you can sign in."}
 

@@ -890,3 +890,21 @@ export const recordFamilyPayment = (
 
 export const linkFamilyPayment = (id: number, body: { term_id: number; transaction_id: number }) =>
   api.post<StudentPayment>(`/families/${id}/payments`, body).then(unwrap);
+
+export interface SchoolRequest {
+  id: number;
+  name: string;
+  requested_at: string | null;
+  registrant_email: string | null;
+  registrant_name: string | null;
+  email_verified: boolean;
+}
+
+export const listSchoolRequests = () =>
+  api.get<SchoolRequest[]>('/platform/school-requests').then(unwrap);
+
+export const approveSchoolRequest = (id: number) =>
+  api.post<{ message: string }>(`/platform/school-requests/${id}/approve`).then(unwrap);
+
+export const rejectSchoolRequest = (id: number) =>
+  api.post<{ message: string }>(`/platform/school-requests/${id}/reject`).then(unwrap);
