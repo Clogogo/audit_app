@@ -1,6 +1,7 @@
 """Receipts posted in the school's Slack channel. The caption names the payment:
-`student code, amount, how paid, receipt number`. A post only attaches a receipt
-to money already recorded; it never creates money or marks it verified.
+`student code, receipt number`, with the amount between them when more than one
+payment is waiting. A post only attaches a receipt to money already recorded; it
+never creates money or marks it verified.
 
 Settings: SLACK_SIGNING_SECRET, SLACK_BOT_TOKEN, SLACK_CHANNEL_ID,
 SLACK_ADMIN_USER_IDS and, for a school other than the first, SLACK_SCHOOL_ID."""
@@ -29,12 +30,14 @@ from utils.student_codes import resolve_code
 router = APIRouter(prefix="/slack", tags=["slack"])
 logger = logging.getLogger(__name__)
 
+# code, [amount,] [how paid,] receipt number. "How paid" is accepted from the older form and not kept.
 _CAPTION = re.compile(
-    r"^\s*(MLS/[^,\s]+)\s*,\s*₦?\s*(\d[\d,]*(?:\.\d+)?)\s*,\s*[A-Za-z ]+?\s*,\s*([\w-]{1,30})\s*$",
+    r"^\s*(MLS/[^,\s]+)\s*,(?:\s*₦?\s*(\d[\d,]*(?:\.\d+)?)\s*,)?(?:\s*[A-Za-z ]+?\s*,)?"
+    r"\s*((?=[\w-]*\d)[\w-]{1,30})\s*$",
     re.IGNORECASE,
 )
 MAX_EVENT_BYTES = 1024 * 1024
-_HELP = "❓ Write the caption as: student code, amount, how paid, receipt number\nExample: MLS/OBI/26-103, 25000, Transfer, 000123"
+_HELP = "❓ Write the caption as: student code, receipt number\nExample: MLS/OBI/26-103, 000123"
 _seen: "OrderedDict[str, None]" = OrderedDict()  # Slack repeats a delivery it thinks was missed
 
 
@@ -93,7 +96,8 @@ def _record(event: dict) -> str | None:
     caption = _CAPTION.match(event.get("text") or "")
     if not caption or len(event["files"]) != 1:
         return _HELP
-    code, amount, number = caption.group(1).upper(), float(caption.group(2).replace(",", "")), caption.group(3)
+    code, number = caption.group(1).upper(), caption.group(3)
+    amount = float(caption.group(2).replace(",", "")) if caption.group(2) else None
 
     with SessionLocal() as db:
         db.info["school_id"] = int(os.getenv("SLACK_SCHOOL_ID", "1"))
@@ -103,19 +107,27 @@ def _record(event: dict) -> str | None:
         theirs = Enrollment.student_id == enrollment.student_id
         if family_id:
             theirs = or_(theirs, StudentPayment.family_id == family_id)
-        payments = (
-            db.query(StudentPayment)
+        query = (
+            db.query(StudentPayment, Transaction.amount)
             .join(Enrollment, Enrollment.id == StudentPayment.enrollment_id)
             .join(Transaction, Transaction.id == StudentPayment.transaction_id)
-            .filter(theirs, Transaction.amount.between(amount - 0.01, amount + 0.01))
-            .all()
+            .filter(theirs)
         )
-        if any(p.receipt_number == number for p in payments):
+        if amount is not None:
+            query = query.filter(Transaction.amount.between(amount - 0.01, amount + 0.01))
+        payments = query.all()
+        if any(p.receipt_number == number for p, _ in payments):
             return None  # already saved: a repeat delivery or a re-post
-        waiting = [p for p in payments if not p.receipt_number]
+        # "code, 25000" is a forgotten receipt number far more often than receipt number 25000
+        if amount is None and number.isdigit() and any(float(number) == paid for _, paid in payments):
+            return f"❓ {number} looks like the amount. Add the receipt number after it. Nothing saved."
+        waiting = [p for p, _ in payments if not p.receipt_number]
         if not waiting:
-            return f"❌ No payment of ₦{amount:,.0f} is waiting for a receipt for {code}. Nothing saved."
+            of = f" of ₦{amount:,.0f}" if amount is not None else ""
+            return f"❌ No payment{of} is waiting for a receipt for {code}. Nothing saved."
         if len(waiting) > 1:
+            if amount is None:
+                return "❓ More than one payment is waiting, so add the amount: student code, amount, receipt number."
             return "❓ More than one payment has that amount. Upload it on the Payment Checklist and pick the right one."
 
         attach_receipt(db, waiting[0], number, _fit(_download(event["files"][0].get("url_private_download", ""))))
