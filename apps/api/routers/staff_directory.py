@@ -5,7 +5,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from utils.auth import require_permission
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, selectinload
 
 from database import get_db
@@ -25,6 +25,12 @@ class StaffIn(BaseModel):
     bank_name: Optional[str] = None
     account_number: Optional[str] = None
     monthly_gross: float = 0.0
+    pension_annual: float = Field(0.0, ge=0)
+    nhf_annual: float = Field(0.0, ge=0)
+    nhis_annual: float = Field(0.0, ge=0)
+    life_insurance_annual: float = Field(0.0, ge=0)
+    home_loan_interest_annual: float = Field(0.0, ge=0)
+    rent_annual: float = Field(0.0, ge=0)
     start_date: Optional[date] = None
     end_date: Optional[date] = None
     is_active: bool = True
@@ -38,6 +44,12 @@ class StaffOut(BaseModel):
     bank_name: Optional[str]
     account_number: Optional[str]
     monthly_gross: float
+    pension_annual: float
+    nhf_annual: float
+    nhis_annual: float
+    life_insurance_annual: float
+    home_loan_interest_annual: float
+    rent_annual: float
     start_date: Optional[date]
     end_date: Optional[date]
     is_active: bool
@@ -71,7 +83,7 @@ def update_staff(staff_id: int, body: StaffIn, db: Session = Depends(get_db)):
     member = db.get(Staff, staff_id)
     if not member:
         raise HTTPException(404, "Staff member not found")
-    for k, v in body.model_dump().items():
+    for k, v in body.model_dump(exclude_unset=True).items():  # a field left out is kept
         setattr(member, k, v)
     member.updated_at = datetime.utcnow()
     db.commit()

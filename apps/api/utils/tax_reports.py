@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from models import PayrollEntry, Transaction
 from utils.report_builders import MONEY, TEXT, col, money, report, section
-from utils.tax_rules import pit
+from utils.tax_rules import DEDUCTIONS, pit
 from utils.transaction_splits import effective_transaction_filter
 
 VAT_RATE = 0.075
@@ -51,15 +51,19 @@ def _paye_rules(start: date, end: date) -> list[str]:
 def paye_return(db: Session, start: date, end: date) -> dict:
     ym = lambda y, m: y * 12 + m
     acc: dict = defaultdict(lambda: {"months": 0, "gross": 0.0, "tax": 0.0})
-    for e in db.query(PayrollEntry):
-        if ym(start.year, start.month) <= ym(e.period_year, e.period_month) <= ym(end.year, end.month):
-            salary, bonus = (e.gross_salary or 0.0) * 12, e.bonus or 0.0
+    bonus_so_far: dict = defaultdict(float)  # per person and year, including months before the report starts
+    for e in db.query(PayrollEntry).order_by(PayrollEntry.period_year, PayrollEntry.period_month, PayrollEntry.id):
+        salary, bonus, y = (e.gross_salary or 0.0) * 12, e.bonus or 0.0, e.period_year
+        earlier = bonus_so_far[(e.staff_id, y)]
+        bonus_so_far[(e.staff_id, y)] = earlier + bonus
+        if ym(start.year, start.month) <= ym(y, e.period_month) <= ym(end.year, end.month):
             a = acc[(e.staff_id, e.staff_member.full_name)]
             a["months"] += 1
             a["gross"] += (e.gross_salary or 0.0) + bonus
-            # salary taxed as one twelfth of the annual figure; a one-off bonus is taxed on top at the rate it reaches
-            y = e.period_year
-            a["tax"] += pit(salary, y) / 12 + (pit(salary + bonus, y) - pit(salary, y))
+            paid = {name: getattr(e.staff_member, f"{name}_annual") for name in DEDUCTIONS}
+            # salary is one twelfth of the annual figure; a bonus is taxed on top of salary and earlier bonuses
+            a["tax"] += pit(salary, y, **paid) / 12 + (
+                pit(salary + earlier + bonus, y, **paid) - pit(salary + earlier, y, **paid))
     rows = [{"name": n[1], "months": v["months"], "gross": money(v["gross"]), "tax": money(v["tax"])} for n, v in sorted(acc.items())]
     total = {"name": "Total", "gross": money(sum(r["gross"] for r in rows)), "tax": money(sum(r["tax"] for r in rows))}
     return report("PAYE Return", f"Tax to remit on your staff's pay, {start} to {end}",
@@ -69,7 +73,7 @@ def paye_return(db: Session, start: date, end: date) -> dict:
                   assumptions=["Payroll does not record PAYE, so it is estimated from gross pay plus bonus.",
                                *_paye_rules(start, end),
                                "Minimum-wage earners pay none. Pension, NHF, NHIS, life insurance, home-loan interest and "
-                               "rent relief are not recorded, so this is likely to be on the high side."])
+                               "rent (from 2026) come off only where recorded on the staff record, using today's figures."])
 
 
 def withholding_tax(db: Session, start: date, end: date) -> dict:

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useId } from 'react';
 import { Users, Plus, Pencil, Trash2, XCircle, AlertCircle, Building2 } from 'lucide-react';
 import { listStaffMembers, createStaffMember, updateStaffMember, deleteStaffMember } from '../api/client';
 import type { StaffMember, StaffMemberIn } from '../api/types';
@@ -14,6 +14,12 @@ const EMPTY_FORM: StaffMemberIn = {
   bank_name: '',
   account_number: '',
   monthly_gross: 0,
+  pension_annual: 0,
+  nhf_annual: 0,
+  nhis_annual: 0,
+  life_insurance_annual: 0,
+  home_loan_interest_annual: 0,
+  rent_annual: 0,
   start_date: null,
   end_date: null,
   is_active: true,
@@ -23,12 +29,14 @@ const EMPTY_FORM: StaffMemberIn = {
 function NumInput({ label, value, onChange, required = false }: {
   label: string; value: number; onChange: (n: number) => void; required?: boolean;
 }) {
+  const id = useId();
   const [raw, setRaw] = useState('');
   const [focused, setFocused] = useState(false);
   return (
     <div>
-      <label className="block text-xs font-medium text-foreground mb-1">{label}{required && ' *'}</label>
+      <label htmlFor={id} className="block text-xs font-medium text-foreground mb-1">{label}{required && ' *'}</label>
       <input
+        id={id}
         type="text"
         inputMode="numeric"
         placeholder="0"
@@ -45,6 +53,15 @@ function NumInput({ label, value, onChange, required = false }: {
     </div>
   );
 }
+
+const DEDUCTION_FIELDS = [
+  ['pension_annual', 'Pension'],
+  ['nhf_annual', 'Housing fund (NHF)'],
+  ['nhis_annual', 'Health insurance (NHIS)'],
+  ['life_insurance_annual', 'Life insurance'],
+  ['home_loan_interest_annual', 'Home loan interest'],
+  ['rent_annual', 'Rent paid'],
+] as const;
 
 export function StaffDirectory() {
   const [staff, setStaff] = useState<StaffMember[]>([]);
@@ -78,6 +95,12 @@ export function StaffDirectory() {
       bank_name: s.bank_name ?? '',
       account_number: s.account_number ?? '',
       monthly_gross: s.monthly_gross,
+      pension_annual: s.pension_annual ?? 0,
+      nhf_annual: s.nhf_annual ?? 0,
+      nhis_annual: s.nhis_annual ?? 0,
+      life_insurance_annual: s.life_insurance_annual ?? 0,
+      home_loan_interest_annual: s.home_loan_interest_annual ?? 0,
+      rent_annual: s.rent_annual ?? 0,
       start_date: s.start_date ?? null,
       end_date: s.end_date ?? null,
       is_active: s.is_active,
@@ -323,6 +346,19 @@ export function StaffDirectory() {
                 onChange={(n) => setForm((f) => ({ ...f, monthly_gross: n }))}
                 required
               />
+
+              <details className="rounded-md border border-border px-3 py-2">
+                <summary className="cursor-pointer text-xs font-medium text-foreground">PAYE deductions (yearly)</summary>
+                <p className="text-xs text-muted-foreground mt-2">
+                  Amounts the employee actually pays in a year and has claimed with evidence. Rent relief is 20% of rent, up to ₦500,000, from 2026.
+                </p>
+                <div className="grid grid-cols-2 gap-3 mt-3">
+                  {DEDUCTION_FIELDS.map(([key, label]) => (
+                    <NumInput key={key} label={label} value={form[key] ?? 0}
+                      onChange={(n) => setForm((f) => ({ ...f, [key]: n }))} />
+                  ))}
+                </div>
+              </details>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
