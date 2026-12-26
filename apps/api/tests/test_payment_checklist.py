@@ -6,8 +6,8 @@ from models import BankStatement, BankTransaction, Term, Transaction
 JPEG = b"\xff\xd8\xff" + b"receipt"
 
 
-def _income(db, amount=25000.0, day=date(2026, 9, 10), verified=True, description="Fees"):
-    tx = Transaction(type="income", amount=amount, currency="NGN", category="School Fees",
+def _income(db, amount=25000.0, day=date(2026, 9, 10), verified=True, description="Fees", category="School Fees"):
+    tx = Transaction(type="income", amount=amount, currency="NGN", category=category,
                      description=description, date=day)
     db.add(tx)
     db.flush()
@@ -72,6 +72,14 @@ def test_money_with_no_bank_line_is_not_verified(client, db_session):
 
     (row,) = _rows(client)
     assert (row["verified"], row["complete"]) == (False, False)
+
+
+def test_interest_loans_and_refunds_are_not_school_payments(client, db_session):
+    for category in ("Investment", "Loans", "Director's Loan", "Refund"):
+        _income(db_session, description=category, category=category)
+    _income(db_session, description="Not yet sorted", category="Other")
+
+    assert [r["description"] for r in _rows(client)] == ["Not yet sorted"]
 
 
 def test_income_with_no_student_is_listed(client, db_session):

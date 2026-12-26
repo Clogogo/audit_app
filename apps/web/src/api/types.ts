@@ -296,6 +296,8 @@ export interface Student {
   is_active: boolean;
   created_at: string;
   current_payment_reference?: string | null;
+  /** From the latest term they were enrolled in. */
+  current_class?: string | null;
 }
 
 export interface StudentIn {

@@ -20,7 +20,7 @@ from utils import system_log
 from routers import transactions, bank_statements, bank_accounts, reconciliation, reports, audit_log, llm_bank_statements, duplicates, auth
 from routers import system_log as system_log_router
 from routers import library
-from routers import financial_reports, accounting, tax, financial_statements, assets, staff_loans, staff_directory, payroll, payroll_reconciliation, payroll_schedule, terms, school_loans, advance_payments, users, roles, inventory, school_profile, teacher_bonuses, students, classes, payment_types, charges, families, settings, schools, school_requests, payment_checklist, slack
+from routers import financial_reports, accounting, tax, financial_statements, assets, staff_loans, staff_directory, payroll, payroll_reconciliation, payroll_schedule, terms, school_loans, advance_payments, users, roles, inventory, school_profile, teacher_bonuses, students, student_statements, classes, payment_types, charges, families, settings, schools, school_requests, payment_checklist, slack
 
 system_log.install()
 logger = logging.getLogger(__name__)
@@ -142,6 +142,7 @@ app.include_router(school_profile.router)
 app.include_router(settings.router)
 app.include_router(teacher_bonuses.router)
 app.include_router(students.router)
+app.include_router(student_statements.router)
 app.include_router(classes.router)
 app.include_router(payment_types.router)
 app.include_router(charges.router)

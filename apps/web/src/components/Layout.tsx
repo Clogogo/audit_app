@@ -54,6 +54,7 @@ const topNavItems = [
 ];
 
 const enrollmentSubItems = [
+  { to: '/enrollment/students', icon: Users, label: 'Students' },
   { to: '/enrollment/classes', icon: BookOpen, label: 'Classes' },
   { to: '/enrollment/families', icon: Users, label: 'Families' },
   { to: '/enrollment/payments', icon: Wallet, label: 'Payments' },

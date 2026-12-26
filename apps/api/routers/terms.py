@@ -7,8 +7,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import Charge, Enrollment, Term
+from models import Charge, Term
 from utils.terms import accounting_period, closes_on, neighbours
+from utils.carry_over import carry_over, release_students
 
 router = APIRouter(prefix="/terms", tags=["terms"])
 
@@ -73,10 +74,6 @@ def _out(db: Session, term: Term) -> TermOut:
     return TermOut(**stored, period_start=start, period_end=end)
 
 
-def _has_enrollments(db: Session, term_id: int) -> bool:
-    return db.query(Enrollment.id).filter(Enrollment.term_id == term_id).first() is not None
-
-
 @router.get("/", response_model=list[TermOut], dependencies=_can_read)
 def list_terms(db: Session = Depends(get_db)):
     return [_out(db, t) for t in db.query(Term).order_by(Term.start_date.desc()).all()]
@@ -90,6 +87,7 @@ def create_term(body: TermIn, db: Session = Depends(get_db)):
     _require_closing_order(db, body.start_date, body.end_date, body.closing_date)
     term = Term(**body.model_dump())
     db.add(term)
+    carry_over(db, term)
     db.commit()
     db.refresh(term)
     return _out(db, term)
@@ -108,12 +106,13 @@ def update_term(term_id: int, body: TermIn, db: Session = Depends(get_db)):
     )
     identity = {k: changes.get(k, getattr(term, k)) for k in ("academic_year", "term_number")}
     if any(identity[k] != getattr(term, k) for k in identity):
-        if _has_enrollments(db, term_id):
-            raise HTTPException(400, "Students are enrolled in this term, so its academic year and term number "
-                                     "can't change (parents already have their payment references)")
         _require_unique_number(db, identity["academic_year"], identity["term_number"], term_id)
+        if not release_students(db, term):
+            raise HTTPException(400, "This term has started or has payments or discounts, so its academic year and "
+                                     "term number can't change (parents already have their payment references)")
     for k, v in changes.items():
         setattr(term, k, v)
+    carry_over(db, term)
     db.commit()
     db.refresh(term)
     return _out(db, term)
@@ -124,7 +123,7 @@ def delete_term(term_id: int, db: Session = Depends(get_db)):
     term = db.get(Term, term_id)
     if not term:
         raise HTTPException(404, "Term not found")
-    if _has_enrollments(db, term_id) or db.query(Charge.id).filter(Charge.term_id == term_id).first():
+    if db.query(Charge.id).filter(Charge.term_id == term_id).first() or not release_students(db, term):
         raise HTTPException(400, "This term has students or payments recorded against it, so it can't be deleted")
     db.delete(term)
     db.commit()

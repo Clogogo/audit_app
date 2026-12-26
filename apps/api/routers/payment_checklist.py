@@ -22,6 +22,8 @@ router = APIRouter(prefix="/payment-checklist", tags=["payment-checklist"],
                    dependencies=[Depends(require_permission("transactions"))])
 
 MAX_RECEIPT_BYTES = 1024 * 1024  # the web app shrinks photos before sending them
+# money that never comes from a parent, so it is not waiting for a student
+NOT_SCHOOL_MONEY = ("Investment", "Loans", "Director's Loan", "Refund")
 _PHOTO_SIGNATURES = {"image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff"}
 
 
@@ -41,7 +43,7 @@ class ChecklistRow(BaseModel):
 
 @router.get("", response_model=list[ChecklistRow])
 def checklist(term_id: Optional[int] = None, db: Session = Depends(get_db)):
-    """Every payment given to a student, and all other income still waiting for one."""
+    """Every payment given to a student, and other income that could still be a school payment."""
     query = (
         db.query(Transaction, StudentPayment, Enrollment.class_code, Student.id, Student.name)
         .outerjoin(StudentPayment, StudentPayment.transaction_id == Transaction.id)
@@ -50,6 +52,7 @@ def checklist(term_id: Optional[int] = None, db: Session = Depends(get_db)):
         .filter(or_(
             StudentPayment.id.isnot(None),
             and_(Transaction.type == "income", effective_transaction_filter(),
+                 Transaction.category.notin_(NOT_SCHOOL_MONEY),
                  # a suspected copy is settled on the Duplicates page first
                  or_(Transaction.duplicate_of_id.is_(None), Transaction.duplicate_reviewed.is_(True))),
         ))

@@ -593,6 +593,10 @@ export const deleteCharge = (id: number) =>
 export const listStudents = () =>
   api.get<Student[]>('/students/').then(unwrap);
 
+/** A null class moves each student one class up. */
+export const promoteStudents = (termId: number, classCode: string | null, studentIds: number[]) =>
+  api.post<{ moved: number; skipped: number }>('/students/promote', { term_id: termId, class_code: classCode, student_ids: studentIds }).then(unwrap);
+
 export const createStudent = (body: StudentIn, idempotencyKey: string) =>
   api.post<Student>('/students/', body, { headers: { 'Idempotency-Key': idempotencyKey } }).then(unwrap);
 
