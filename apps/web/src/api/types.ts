@@ -927,6 +927,12 @@ export interface StaffMember {
   bank_name: string | null;
   account_number: string | null;
   monthly_gross: number;
+  pension_annual?: number;
+  nhf_annual?: number;
+  nhis_annual?: number;
+  life_insurance_annual?: number;
+  home_loan_interest_annual?: number;
+  rent_annual?: number;
   start_date: string | null;
   end_date: string | null;
   is_active: boolean;
@@ -941,6 +947,12 @@ export interface StaffMemberIn {
   bank_name?: string | null;
   account_number?: string | null;
   monthly_gross?: number;
+  pension_annual?: number;
+  nhf_annual?: number;
+  nhis_annual?: number;
+  life_insurance_annual?: number;
+  home_loan_interest_annual?: number;
+  rent_annual?: number;
   start_date?: string | null;
   end_date?: string | null;
   is_active?: boolean;

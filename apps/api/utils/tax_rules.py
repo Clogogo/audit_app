@@ -5,6 +5,11 @@ from datetime import date
 NEW_RULES_FROM = date(2026, 1, 1)
 FREE = float("inf")  # width of the last band
 
+# What an employee can claim, as yearly amounts actually paid. Staff stores each as "<name>_annual".
+DEDUCTIONS = ("pension", "nhf", "nhis", "life_insurance", "home_loan_interest", "rent")
+RENT_RELIEF_RATE = 0.20
+RENT_RELIEF_CAP = 500_000
+
 # Annual personal income tax bands (width, rate).
 BANDS_NEW = ((800_000, 0.0), (2_200_000, 0.15), (9_000_000, 0.18), (13_000_000, 0.21), (25_000_000, 0.23), (FREE, 0.25))
 BANDS_OLD = ((300_000, 0.07), (300_000, 0.11), (500_000, 0.15), (500_000, 0.19), (1_600_000, 0.21), (FREE, 0.24))
@@ -25,14 +30,20 @@ def _annual_minimum_wage(year: int) -> int:
     return 12 * (70_000 if year >= 2025 else 30_000)  # ₦70,000 from mid-2024
 
 
-def pit(annual: float, year: int) -> float:
-    """Personal income tax on a year's gross pay. Reliefs that need records (pension, NHF, rent) are not applied."""
+def pit(annual: float, year: int, **paid: float) -> float:
+    """Personal income tax on a year's gross pay, after whatever the employee has paid towards DEDUCTIONS."""
     if annual <= _annual_minimum_wage(year):
         return 0.0
+    amount = {name: paid.get(name) or 0.0 for name in DEDUCTIONS}
+    statutory = amount["pension"] + amount["nhf"] + amount["nhis"]
+    other = amount["life_insurance"] + amount["home_loan_interest"]
     if year >= NEW_RULES_FROM.year:
-        bands, left = BANDS_NEW, annual
-    else:  # consolidated relief: the higher of ₦200,000 or 1% of pay, plus 20% of pay
-        bands, left = BANDS_OLD, max(annual - max(200_000, annual * 0.01) - annual * 0.20, 0.0)
+        rent_relief = min(amount["rent"] * RENT_RELIEF_RATE, RENT_RELIEF_CAP)
+        bands, left = BANDS_NEW, max(annual - statutory - other - rent_relief, 0.0)
+    else:  # consolidated relief (on pay less statutory contributions); no rent relief
+        earned = max(annual - statutory, 0.0)
+        allowance = max(200_000, earned * 0.01) + earned * 0.20
+        bands, left = BANDS_OLD, max(earned - allowance - other, 0.0)
     tax = 0.0
     for width, rate in bands:
         taken = min(left, width)

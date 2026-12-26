@@ -86,6 +86,12 @@ def initialize_database() -> None:
             "staff_id INTEGER REFERENCES staff(id) ON DELETE SET NULL",
         ],
         "staff": [
+            "pension_annual FLOAT DEFAULT 0 NOT NULL",
+            "nhf_annual FLOAT DEFAULT 0 NOT NULL",
+            "nhis_annual FLOAT DEFAULT 0 NOT NULL",
+            "life_insurance_annual FLOAT DEFAULT 0 NOT NULL",
+            "home_loan_interest_annual FLOAT DEFAULT 0 NOT NULL",
+            "rent_annual FLOAT DEFAULT 0 NOT NULL",
             "start_date DATE",
             "end_date DATE",
         ],
