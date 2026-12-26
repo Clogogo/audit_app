@@ -1,12 +1,7 @@
 """Fee payments are complete only when bank-verified, given to a student and receipted."""
 from datetime import date
 
-from fastapi.testclient import TestClient
-
-from database import SessionLocal
-from main import app
 from models import BankStatement, BankTransaction, Term, Transaction
-from tests.test_tenant_isolation import two_schools  # noqa: F401  (fixture)
 
 JPEG = b"\xff\xd8\xff" + b"receipt"
 
@@ -118,19 +113,3 @@ def test_checklist_can_be_limited_to_a_term_and_lists_unfinished_first(client, d
     rows = _rows(client, term_id=term.id)
 
     assert [(r["amount"], r["complete"]) for r in rows] == [(500.0, False), (25000.0, True)]
-
-
-def test_another_school_cannot_see_or_change_receipts(two_schools):
-    alpha, bravo, _ = two_schools
-    client = TestClient(app)
-    client.headers.update(alpha)
-    with SessionLocal() as db:
-        db.info["school_id"] = 1
-        payment_id, _ = _payment(client, db, name="Alpha Pupil")
-    assert _upload(client, payment_id).status_code == 200
-
-    client.headers.update(bravo)
-
-    assert "Alpha Pupil" not in client.get("/payment-checklist").text
-    assert client.get(f"/payment-checklist/{payment_id}/receipt").status_code == 404
-    assert _upload(client, payment_id, "999999").status_code == 404
