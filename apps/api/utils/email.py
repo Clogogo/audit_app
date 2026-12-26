@@ -189,6 +189,24 @@ def send_admin_new_account_email(to_email: str, new_name: str | None, new_email:
     _send(to_email, f"New FinanceAudit account to approve: {new_email}", body_html)
 
 
+def send_school_request_email(
+    to_email: str, school_name: str, new_name: str | None, new_email: str, review_link: str,
+) -> None:
+    # school, name and email are user-controlled at registration — escape them all.
+    school = html.escape(school_name)
+    who = html.escape(new_name or new_email.split("@")[0])
+    safe_link = html.escape(review_link, quote=True)
+    body_html = _card(
+        eyebrow="Approval needed",
+        heading="New school waiting for approval",
+        body=f"{who} ({html.escape(new_email)}) registered {school} and confirmed their email address.",
+        footnote=f"Button not working? Copy and paste this link into your browser: {safe_link}",
+        cta_label="Review school request",
+        cta_link=safe_link,
+    )
+    _send(to_email, f"New school to approve: {school_name}", body_html)
+
+
 def send_password_changed_email(to_email: str) -> None:
     body_html = _card(
         eyebrow="Security Notice",

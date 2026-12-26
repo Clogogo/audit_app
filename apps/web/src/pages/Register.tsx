@@ -31,8 +31,7 @@ export function Register() {
 
     try {
       await register(email, password, schoolName, fullName);
-      notify.success('Check your email and confirm the address. New school registrations then wait for application-owner approval; existing schools require their administrator to approve access.');
-      navigate('/login');
+      navigate('/check-email', { state: { email } });
     } catch (err: any) {
       // Handle validation errors from FastAPI/Pydantic
       if (err.response?.data?.detail) {

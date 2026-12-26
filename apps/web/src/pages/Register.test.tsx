@@ -14,14 +14,14 @@ vi.mock('react-router-dom', () => ({
 }));
 
 describe('Register page', () => {
-  it('says the account waits for an administrator and goes to sign in', async () => {
+  it('goes to the activate-your-account page instead of showing a notification', async () => {
     render(<Register />);
     fireEvent.change(screen.getByLabelText(/School Name/), { target: { value: 'MLS' } });
     fireEvent.change(screen.getByLabelText(/Email/), { target: { value: 'new@example.com' } });
     fireEvent.change(screen.getByLabelText(/Password/), { target: { value: 'secret123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create Account' }));
 
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/login'));
-    expect(notify.success).toHaveBeenCalledWith(expect.stringContaining('administrator'));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/check-email', { state: { email: 'new@example.com' } }));
+    expect(notify.success).not.toHaveBeenCalled();
   });
 });

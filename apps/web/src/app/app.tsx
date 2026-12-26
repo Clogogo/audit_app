@@ -14,6 +14,7 @@ import { Register } from '../pages/Register';
 import { ForgotPassword } from '../pages/ForgotPassword';
 import { ResetPassword } from '../pages/ResetPassword';
 import { VerifyEmail } from '../pages/VerifyEmail';
+import { CheckEmail } from '../pages/CheckEmail';
 
 // Everything behind sign-in loads when first visited, to keep the first download small.
 const Transactions = lazy(() => import('../pages/Transactions').then(m => ({ default: m.Transactions })));
@@ -53,6 +54,7 @@ const SchoolProfile = lazy(() => import('../pages/SchoolProfile').then(m => ({ d
 const Settings = lazy(() => import('../pages/Settings').then(m => ({ default: m.Settings })));
 const SchoolCalendar = lazy(() => import('../pages/SchoolCalendar').then(m => ({ default: m.SchoolCalendar })));
 const SystemLog = lazy(() => import('../pages/SystemLog').then(m => ({ default: m.SystemLog })));
+const SchoolRequests = lazy(() => import('../pages/SchoolRequests').then(m => ({ default: m.SchoolRequests })));
 const Library = lazy(() => import('../pages/Library').then(m => ({ default: m.Library })));
 
 function DismissConfirmationsOnNavigate() {
@@ -75,6 +77,7 @@ export function App() {
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/verify-email" element={<VerifyEmail />} />
+            <Route path="/check-email" element={<CheckEmail />} />
 
             {/* "/" shows the Landing page signed-out, or the Dashboard
                 (any active logged-in user, regardless of role) signed-in. */}
@@ -126,6 +129,7 @@ export function App() {
                         <Route path="/inventory/reports" element={<PermissionRoute permission="inventory"><InventoryReport /></PermissionRoute>} />
                         <Route path="/library" element={<PermissionRoute permission="inventory"><Library /></PermissionRoute>} />
                         <Route path="/system-log" element={<PlatformAdminRoute><SystemLog /></PlatformAdminRoute>} />
+                        <Route path="/school-requests" element={<PlatformAdminRoute><SchoolRequests /></PlatformAdminRoute>} />
                         <Route path="/school-profile" element={<PermissionRoute permission="user_management"><SchoolProfile /></PermissionRoute>} />
                         <Route path="/settings" element={<PermissionRoute permission="user_management"><Settings /></PermissionRoute>} />
                         <Route path="/user-management" element={<PermissionRoute permission="user_management"><UserManagement /></PermissionRoute>} />
