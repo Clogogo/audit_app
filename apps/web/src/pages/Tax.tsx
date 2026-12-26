@@ -18,6 +18,18 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { formatCurrency } from '../lib/utils';
 import { HelpTooltip } from '../components/HelpTooltip';
 
+/** Explanations differ by the law in force for the period shown. */
+const HELP = {
+  old: {
+    size: 'Company size is judged on turnover (CITA, periods before 2026):\n\n· Small: ≤ ₦25,000,000 → 0%\n· Medium: ₦25M – ₦100M → 20%\n· Large: > ₦100,000,000 → 30%',
+    payable: 'The higher of company tax on chargeable income (0% / 20% / 30%) and minimum tax (0.5% of turnover).',
+  },
+  new: {
+    size: 'Nigeria Tax Act 2025 (periods ending from 1 January 2026):\n\n· Small: turnover ≤ ₦100M and fixed assets ≤ ₦250M → 0%, no levy\n· Others: 30% company tax plus a 4% development levy\n\nPublished versions of the Act disagree on the turnover limit (₦50M or ₦100M).',
+    payable: 'Company tax on chargeable income, plus the 4% development levy. Small companies pay neither.',
+  },
+};
+
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -371,7 +383,7 @@ export function Tax() {
                 <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
                   Total Revenue
                   <HelpTooltip
-                    content={"Total income received in the period: school fees, exam fees, book sales, grants, and other operating income.\n\nUsed to determine your company size tier under CITA:\n· ≤ ₦25M = Small (0% CIT)\n· ₦25M–₦100M = Medium (20%)\n· > ₦100M = Large (30%)"}
+                    content={`Total income received in the period: school fees, exam fees, book sales, grants, and other operating income.\n\n${HELP[summary.rules].size}`}
                     align="left"
                   />
                 </CardTitle>
@@ -417,26 +429,33 @@ export function Tax() {
             </Card>
 
             {/* Tax Payable — the destination figure of the calculation, visually distinct from its 3 inputs */}
-            <Card className={summary.effective_tax_payable > 0 ? 'bg-primary text-primary-foreground border-0' : ''}>
+            <Card className={summary.total_payable > 0 ? 'bg-primary text-primary-foreground border-0' : ''}>
               <CardHeader className="pb-1 pt-4 px-4">
-                <CardTitle className={`text-xs font-medium uppercase tracking-wide flex items-center gap-1.5 ${summary.effective_tax_payable > 0 ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>
+                <CardTitle className={`text-xs font-medium uppercase tracking-wide flex items-center gap-1.5 ${summary.total_payable > 0 ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>
                   Tax Payable
                   <HelpTooltip
-                    className={summary.effective_tax_payable > 0 ? 'text-primary-foreground/70 [&_button:hover]:text-primary-foreground [&_button:hover]:bg-white/10' : ''}
-                    content={"Effective Tax = higher of:\n(a) CIT on Chargeable Income at 0% / 20% / 30%\n(b) Minimum Tax: 0.5% × Total Turnover\n\nThe minimum tax ensures companies with low or nil profits still pay a floor amount.\n\nExample (Medium company):\n· Chargeable income: ₦600,000 × 20% = ₦120,000\n· Minimum tax: ₦8,000,000 × 0.5% = ₦40,000\n· Tax payable = ₦120,000 (higher)"}
+                    className={summary.total_payable > 0 ? 'text-primary-foreground/70 [&_button:hover]:text-primary-foreground [&_button:hover]:bg-white/10' : ''}
+                    content={HELP[summary.rules].payable}
                     align="right"
                   />
                 </CardTitle>
               </CardHeader>
               <CardContent className="px-4 pb-4">
-                <p className="text-xl font-bold font-display">{formatCurrency(summary.effective_tax_payable)}</p>
-                <p className={`text-xs mt-0.5 ${summary.effective_tax_payable > 0 ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>
+                <p className="text-xl font-bold font-display">{formatCurrency(summary.total_payable)}</p>
+                <p className={`text-xs mt-0.5 ${summary.total_payable > 0 ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>
                   {summary.company_size} · {(summary.tax_rate * 100).toFixed(0)}%
                   {summary.minimum_tax_applies && ' (min. tax)'}
                 </p>
               </CardContent>
             </Card>
           </div>
+
+          {summary.warnings.map((warning) => (
+            <div key={warning} role="status" className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <p>{warning}</p>
+            </div>
+          ))}
 
           {/* Flagged category warnings */}
           {summary.flagged_categories && summary.flagged_categories.length > 0 && (
@@ -486,7 +505,7 @@ export function Tax() {
                     <span className="text-muted-foreground flex items-center gap-1.5">
                       Company Size
                       <HelpTooltip
-                        content={"Company size is determined by Total Revenue (Turnover):\n\n· Small: ≤ ₦25,000,000 → 0% CIT (full exemption)\n· Medium: ₦25M – ₦100M → 20% CIT\n· Large: > ₦100,000,000 → 30% CIT\n\nSize classification uses your gross revenue before any deductions."}
+                        content={HELP[summary.rules].size}
                         align="left"
                       />
                     </span>
@@ -500,6 +519,7 @@ export function Tax() {
                     <span className="text-muted-foreground">Computed Tax</span>
                     <span className="font-medium tabular-nums">{formatCurrency(summary.tax_payable)}</span>
                   </div>
+                  {summary.rules === 'old' ? (
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-muted-foreground flex items-center gap-1.5">
                       Minimum Tax (0.5% of turnover)
@@ -510,15 +530,21 @@ export function Tax() {
                     </span>
                     <span className="font-medium tabular-nums">{formatCurrency(summary.minimum_tax)}</span>
                   </div>
+                  ) : (
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-muted-foreground">Development Levy (4%)</span>
+                    <span className="font-medium tabular-nums">{formatCurrency(summary.development_levy)}</span>
+                  </div>
+                  )}
                   <div className="flex items-center justify-between text-base font-bold pt-1 border-t border-border">
                     <span className="flex items-center gap-1.5">
-                      Effective Tax Payable
+                      Total Tax Payable
                       <HelpTooltip
-                        content={"Effective Tax = max(Computed CIT, Minimum Tax)\n\nThe law requires you to pay whichever is higher:\n· Computed CIT: Chargeable Income × CIT Rate\n· Minimum Tax: 0.5% × Gross Revenue\n\nThis is your total CIT liability. File this amount with FIRS on your annual CIT return (due 6 months after year-end)."}
+                        content={HELP[summary.rules].payable}
                         align="right"
                       />
                     </span>
-                    <span className="text-primary tabular-nums">{formatCurrency(summary.effective_tax_payable)}</span>
+                    <span className="text-primary tabular-nums">{formatCurrency(summary.total_payable)}</span>
                   </div>
 
                   {summary.minimum_tax_applies && (

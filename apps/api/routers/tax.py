@@ -1,8 +1,8 @@
 """
-Nigeria CIT (Company Income Tax) — FIRS CITA computation and template export.
+Nigeria CIT (Company Income Tax) — computation by period (utils/tax_rules.py) and template export.
 
 Aggregates transactions by category for a given year, computes the CIT
-liability using Nigerian CITA tiers, and generates a pre-filled copy of
+liability using the rules in force for the period, and generates a pre-filled copy of
 the official FIRS CIT Excel return template.
 """
 import io
@@ -18,7 +18,8 @@ from sqlalchemy import extract
 
 from database import get_db
 from models import Transaction, Asset
-from routers.assets import calc_period_dep
+from routers.assets import calc_nbv, calc_period_dep
+from utils.tax_rules import cit
 from utils.transaction_splits import effective_transaction_filter
 
 router = APIRouter(prefix="/tax", tags=["tax"], dependencies=[Depends(require_permission("tax"))])
@@ -158,15 +159,6 @@ _DEDUCTION_ROW: dict[str, int] = {
 }
 
 
-def _cit_rate(total_revenue: float) -> tuple[str, float]:
-    """Return (company_size_label, cit_rate) per Nigerian CITA tiers."""
-    if total_revenue <= 25_000_000:
-        return "Small Company (≤ ₦25M)", 0.0
-    if total_revenue <= 100_000_000:
-        return "Medium Company (₦25M – ₦100M)", 0.20
-    return "Large Company (> ₦100M)", 0.30
-
-
 def _build_summary(
     db: Session,
     *,
@@ -247,12 +239,11 @@ def _build_summary(
     total_add_backs = sum(add_backs.values())
     adjusted_profit = profit_before_tax + total_add_backs
 
-    company_size, tax_rate = _cit_rate(total_revenue)
-    tax_payable = max(0.0, round(adjusted_profit * tax_rate, 2)) if adjusted_profit > 0 else 0.0
-    minimum_tax = round(total_revenue * 0.005, 2) if total_revenue > 0 else 0.0
-
-    minimum_tax_applies = tax_rate > 0 and minimum_tax > tax_payable
-    effective_tax = minimum_tax if minimum_tax_applies else tax_payable
+    period_end = end_date if start_date and end_date else date(year or date.today().year, 12, 31)
+    fixed_assets = sum(calc_nbv(a, period_end) for a in all_assets if a.purchase_date <= period_end)
+    company_tax = cit(total_revenue, fixed_assets, adjusted_profit, period_end)
+    if start_date and end_date and (end_date - start_date).days < 364:
+        company_tax["warnings"].append("Company size is judged on a full year's turnover; this period is shorter.")
 
     period_label = (
         f"{start_date} to {end_date}"
@@ -276,12 +267,8 @@ def _build_summary(
         "add_backs": add_backs,
         "total_add_backs": total_add_backs,
         "adjusted_profit": adjusted_profit,
-        "company_size": company_size,
-        "tax_rate": tax_rate,
-        "tax_payable": tax_payable,
-        "minimum_tax": minimum_tax,
-        "minimum_tax_applies": minimum_tax_applies,
-        "effective_tax_payable": effective_tax,
+        **company_tax,
+        "fixed_assets": round(fixed_assets, 2),
         "transaction_count": len(transactions),
         "flagged_categories": flagged_categories,
     }
@@ -375,7 +362,7 @@ def export_cit_excel(
 
     # P&L inputs that feed the already-existing formulas:
     #   E116 = D116 (Taxation)   E127 = D127 (Retained Earnings B/F)
-    ws_inc["D116"] = 0                              # small company → 0% CIT
+    ws_inc["D116"] = summary["total_payable"]       # CIT plus any development levy
     ws_inc["D127"] = round(retained_earnings_bf, 2) # prior-year retained earnings
 
     # ── ADMINISTRATIVE_EXPENSES: clear then write expense line items ───────────
