@@ -8,10 +8,9 @@ from sqlalchemy.orm import Session
 
 from models import PayrollEntry, Transaction
 from utils.report_builders import MONEY, TEXT, col, money, report, section
+from utils.tax_rules import pit
 from utils.transaction_splits import effective_transaction_filter
 
-# Annual personal income tax bands (width, rate), applied to gross pay. No reliefs: pension, NHF and rent relief are not recorded.
-PIT_BANDS = ((800_000, 0.0), (2_200_000, 0.15), (9_000_000, 0.18), (13_000_000, 0.21), (25_000_000, 0.23), (float("inf"), 0.25))
 VAT_RATE = 0.075
 # Education supplies (school fees, exams, books) are VAT-exempt, so only these income categories carry output VAT
 VAT_OUTPUT_CATEGORIES = {"Stationery", "Uniform", "Software", "Business", "Freelance"}
@@ -24,17 +23,6 @@ WHT = {**{c: ("Professional / consultancy", 0.10) for c in ("Other Professional 
        **{c: ("Contracts and services", 0.05) for c in ("Repairs and Maintenance", "Security Expenses", "Cleaning & Janitorial Services",
                                                         "Generator Expenses", "Software Maintenance", "Website Design & Maintenance",
                                                         "Advertisement & Promotion", "Freight & Transport Expenses")}}
-
-
-def pit(annual: float) -> float:
-    tax, left = 0.0, max(annual, 0.0)
-    for width, rate in PIT_BANDS:
-        taken = min(left, width)
-        tax += taken * rate
-        left -= taken
-        if left <= 0:
-            break
-    return tax
 
 
 def _expenses(db: Session, start: date, end: date, cats) -> list[Transaction]:
@@ -51,6 +39,15 @@ def _by_category(db: Session, start: date, end: date, kind: str, cats) -> dict[s
     return acc
 
 
+def _paye_rules(start: date, end: date) -> list[str]:
+    notes = []
+    if start.year < 2026:
+        notes.append("Pay before 2026: consolidated relief (₦200,000 or 1%, plus 20%), then 7% to 24%.")
+    if end.year >= 2026:
+        notes.append("Pay from 2026: first ₦800,000 a year at 0%, then 15%, 18%, 21%, 23% and 25% above ₦50M.")
+    return notes
+
+
 def paye_return(db: Session, start: date, end: date) -> dict:
     ym = lambda y, m: y * 12 + m
     acc: dict = defaultdict(lambda: {"months": 0, "gross": 0.0, "tax": 0.0})
@@ -61,7 +58,8 @@ def paye_return(db: Session, start: date, end: date) -> dict:
             a["months"] += 1
             a["gross"] += (e.gross_salary or 0.0) + bonus
             # salary taxed as one twelfth of the annual figure; a one-off bonus is taxed on top at the rate it reaches
-            a["tax"] += pit(salary) / 12 + (pit(salary + bonus) - pit(salary))
+            y = e.period_year
+            a["tax"] += pit(salary, y) / 12 + (pit(salary + bonus, y) - pit(salary, y))
     rows = [{"name": n[1], "months": v["months"], "gross": money(v["gross"]), "tax": money(v["tax"])} for n, v in sorted(acc.items())]
     total = {"name": "Total", "gross": money(sum(r["gross"] for r in rows)), "tax": money(sum(r["tax"] for r in rows))}
     return report("PAYE Return", f"Tax to remit on your staff's pay, {start} to {end}",
@@ -69,8 +67,9 @@ def paye_return(db: Session, start: date, end: date) -> dict:
                   [section("By staff member", [col("name", "Staff"), col("months", "Months"), col("gross", "Gross pay", MONEY), col("tax", "Estimated PAYE", MONEY)], rows, total)],
                   estimate=True,
                   assumptions=["Payroll does not record PAYE, so it is estimated from gross pay plus bonus.",
-                               "Bands: first ₦800,000 a year at 0%, then 15%, 18%, 21%, 23% and 25% above ₦50M.",
-                               "No reliefs (pension, NHF, rent) are applied, so this is likely to be on the high side."])
+                               *_paye_rules(start, end),
+                               "Minimum-wage earners pay none. Pension, NHF, NHIS, life insurance, home-loan interest and "
+                               "rent relief are not recorded, so this is likely to be on the high side."])
 
 
 def withholding_tax(db: Session, start: date, end: date) -> dict:
@@ -110,11 +109,11 @@ def personal_income_tax(db: Session, start: date, end: date) -> dict:
     for t in _expenses(db, start, end, ["Directors Emoluments"]):
         per_year[t.date.year] += t.amount
     paid = sum(per_year.values())
-    tax = sum(pit(amount) for amount in per_year.values())   # each calendar year has its own bands
+    tax = sum(pit(amount, year) for year, amount in per_year.items())   # each calendar year has its own bands
     return report("Personal Income Tax", f"Tax on directors' pay, {start} to {end}",
                   [("Estimated tax", money(tax), MONEY), ("Directors' emoluments paid", money(paid), MONEY)],
                   [section("Directors' emoluments", [col("item", ""), col("amount", "Amount", MONEY)],
                            [{"item": "Emoluments paid in the period", "amount": money(paid)}, {"item": "Estimated personal income tax", "amount": money(tax)}])],
                   estimate=True,
                   assumptions=["The school pays company income tax (CIT). Personal income tax applies to individuals: staff pay is in the PAYE Return.",
-                               "Directors' emoluments are treated as one person's income, taxed one calendar year at a time with the same bands and no reliefs as PAYE (a part-year range still gets the full-year free band)."])
+                               "Directors' emoluments are treated as one person's income, taxed one calendar year at a time under that year's PAYE rules (a part-year range still gets the full-year allowance)."])

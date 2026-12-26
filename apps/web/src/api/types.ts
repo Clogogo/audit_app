@@ -1220,6 +1220,12 @@ export interface TaxSummary {
   minimum_tax: number;
   minimum_tax_applies: boolean;
   effective_tax_payable: number;
+  /** Which law applies: "new" for periods ending on or after 1 January 2026. */
+  rules: 'old' | 'new';
+  development_levy: number;
+  total_payable: number;
+  fixed_assets: number;
+  warnings: string[];
   transaction_count: number;
   flagged_categories: Array<{ category: string; amount: number; reason: string }>;
 }
