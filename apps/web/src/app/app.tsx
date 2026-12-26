@@ -37,6 +37,7 @@ const Classes = lazy(() => import('../pages/Classes').then(m => ({ default: m.Cl
 const Families = lazy(() => import('../pages/Families').then(m => ({ default: m.Families })));
 const FamilyDetail = lazy(() => import('../pages/FamilyDetail').then(m => ({ default: m.FamilyDetail })));
 const PaymentChecklist = lazy(() => import('../pages/PaymentChecklist').then(m => ({ default: m.PaymentChecklist })));
+const Students = lazy(() => import('../pages/Students').then(m => ({ default: m.Students })));
 const Payments = lazy(() => import('../pages/Payments').then(m => ({ default: m.Payments })));
 const Payroll = lazy(() => import('../pages/Payroll').then(m => ({ default: m.Payroll })));
 const ChartOfAccounts = lazy(() => import('../pages/ChartOfAccounts').then(m => ({ default: m.ChartOfAccounts })));
@@ -111,13 +112,13 @@ export function App() {
                         <Route path="/tax/calendar" element={<PermissionRoute permission="tax"><TaxCalendar /></PermissionRoute>} />
                         <Route path="/tax/school-loans" element={<PermissionRoute permission="tax"><SchoolLoans /></PermissionRoute>} />
                         <Route path="/staff/directory" element={<PermissionRoute permission="staff"><StaffDirectory /></PermissionRoute>} />
-                        <Route path="/students" element={<Navigate to="/enrollment/classes" replace />} />
-                        <Route path="/enrollment/students" element={<Navigate to="/enrollment/classes" replace />} />
+                        <Route path="/students" element={<Navigate to="/enrollment/students" replace />} />
                         <Route path="/enrollment/classes" element={<PermissionRoute permission="transactions"><Classes /></PermissionRoute>} />
                         <Route path="/enrollment/families" element={<PermissionRoute permission="transactions"><Families /></PermissionRoute>} />
                         <Route path="/enrollment/families/:id" element={<PermissionRoute permission="transactions"><FamilyDetail /></PermissionRoute>} />
                         <Route path="/enrollment/classes/:code" element={<PermissionRoute permission="transactions"><ClassDetail /></PermissionRoute>} />
                         <Route path="/enrollment/payments" element={<PermissionRoute permission="transactions"><Payments /></PermissionRoute>} />
+                        <Route path="/enrollment/students" element={<PermissionRoute permission="transactions"><Students /></PermissionRoute>} />
                         <Route path="/enrollment/checklist" element={<PermissionRoute permission="transactions"><PaymentChecklist /></PermissionRoute>} />
                         <Route path="/enrollment/payment-types" element={<Navigate to="/enrollment/payments" replace />} />
                         <Route path="/staff/loans" element={<PermissionRoute permission="staff"><StaffLoans /></PermissionRoute>} />

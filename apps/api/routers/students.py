@@ -16,12 +16,13 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from database import get_db
 from models import BankTransaction, Charge, Class, Enrollment, Family, FamilyMember, PaymentType, RejectedMatch, Student, StudentPayment, Term, Transaction
 from utils.audit import AuditLogger, student_payment_values
 from utils.auth import require_permission
+from utils.carry_over import carry_over_all, withdraw_from_coming_terms
 from utils.charges import applies_to, full_ledger, term_ledger
 from utils.transaction_splits import effective_transaction_filter
 from utils.hand_recorded import already_banked, bank_confirmed_ids, flag_if_hand_recorded, is_bank_confirmed, unassigned_bank_payments
@@ -56,6 +57,7 @@ class StudentOut(BaseModel):
     is_active: bool
     created_at: datetime
     current_payment_reference: Optional[str] = None
+    current_class: Optional[str] = None  # from the latest term they were enrolled in
 
     class Config:
         from_attributes = True
@@ -165,25 +167,6 @@ class StudentPaymentOut(BaseModel):
         from_attributes = True
 
 
-class StudentStatementLineOut(BaseModel):
-    id: str
-    date: date
-    term: str
-    description: str
-    reference: Optional[str] = None
-    debit: float = 0
-    credit: float = 0
-    match_method: Optional[str] = None
-    bank_confirmed: bool = False
-    allocation: Optional[str] = None
-
-
-class StudentStatementOut(BaseModel):
-    student_id: int
-    student_name: str
-    lines: list[StudentStatementLineOut]
-
-
 def money_label(amount: float) -> str:
     return f"₦{amount:,.2f}".removesuffix(".00")
 
@@ -240,11 +223,60 @@ def _to_student_out(student: Student) -> StudentOut:
         id=student.id, name=student.name, guardian_name=student.guardian_name,
         guardian_phone=student.guardian_phone, is_active=student.is_active,
         created_at=student.created_at, current_payment_reference=_current_payment_reference(student),
+        current_class=max(
+            student.enrollments, key=lambda e: (e.term.academic_year or 0, e.term.term_number or 0, e.id),
+        ).class_code if student.enrollments else None,
     )
 
 
 def _student_values(student: Student) -> dict:
     return {k: getattr(student, k) for k in ("name", "guardian_name", "guardian_phone", "is_active")}
+
+
+class PromoteIn(BaseModel):
+    term_id: int
+    class_code: Optional[str] = None  # left out: each child goes one class up
+    student_ids: list[int] = Field(min_length=1)
+
+
+def _class_above(student: Student, term: Term, ladder: list[Class]) -> Optional[str]:
+    """The class after the one they finished the previous school year in. None for
+    leavers from the top class and for children with no earlier year."""
+    earlier = [e for e in student.enrollments if (e.term.academic_year or 0) < term.academic_year]
+    if not earlier:
+        return None
+    last = max(earlier, key=lambda e: (e.term.academic_year or 0, e.term.term_number or 0, e.id))
+    position = next((c.id for c in ladder if c.code == last.class_code), None)
+    if position is None:
+        return None
+    return next((c.code for c in ladder if c.id > position and c.is_active), None)
+
+
+@router.post("/promote")
+def promote_students(body: PromoteIn, db: Session = Depends(get_db)):
+    """Puts students in a class for the first term of a school year: the one
+    named, or each one's next class up. Naming their present class keeps them
+    back. Moving up never touches a child already placed in that term."""
+    term = db.get(Term, body.term_id)
+    if not term:
+        raise HTTPException(404, "Term not found")
+    if not term.academic_year:
+        raise HTTPException(400, f"Term '{term.name}' has no academic year set")
+    if term.term_number != 1:
+        raise HTTPException(400, "Students are promoted into the first term of a school year")
+    students = db.query(Student).filter(Student.id.in_(body.student_ids), Student.is_active.is_(True)).all()
+    ladder = db.query(Class).order_by(Class.id).all()  # seed order is school order
+    moved = 0
+    for student in students:
+        class_code = body.class_code
+        if not class_code and all(e.term_id != term.id for e in student.enrollments):
+            class_code = _class_above(student, term, ladder)
+        if class_code:
+            _enroll(db, student, EnrollmentIn(term_id=term.id, class_code=class_code))
+            moved += 1
+    carry_over_all(db)
+    db.commit()
+    return {"moved": moved, "skipped": len(students) - moved}
 
 
 @router.post("/", response_model=StudentOut, status_code=201)
@@ -260,6 +292,7 @@ def create_student(
     AuditLogger.log_create(db, "student", student.id, _student_values(student))
     if body.enroll:
         _enroll(db, student, body.enroll)
+        carry_over_all(db)
     db.commit()
     db.refresh(student)
     return _to_student_out(student)
@@ -267,7 +300,8 @@ def create_student(
 
 @router.get("/", response_model=list[StudentOut])
 def list_students(db: Session = Depends(get_db)):
-    students = db.query(Student).order_by(Student.id).all()
+    students = (db.query(Student).order_by(Student.id)
+                .options(selectinload(Student.enrollments).selectinload(Enrollment.term)).all())
     return [_to_student_out(s) for s in students]
 
 
@@ -341,6 +375,11 @@ def update_student(student_id: int, body: StudentIn, db: Session = Depends(get_d
         setattr(student, key, value)
     if _student_values(student) != old:
         AuditLogger.log_update(db, "student", student.id, old, _student_values(student))
+    if old["is_active"] != student.is_active:
+        if student.is_active:
+            carry_over_all(db)
+        else:
+            withdraw_from_coming_terms(db, student)
     db.commit()
     db.refresh(student)
     return _to_student_out(student)
@@ -387,8 +426,23 @@ def _enroll(db: Session, student: Student, body: EnrollmentIn) -> tuple[Enrollme
     existing = db.query(Enrollment).filter(
         Enrollment.student_id == student.id, Enrollment.term_id == body.term_id,
     ).first()
+    if existing and existing.class_code == body.class_code and not body.discount:
+        return existing, term  # carried over from an earlier term
     if existing:
-        raise HTTPException(400, f"{student.name} is already enrolled in a class for this term")
+        # a carried-over place can still be changed until the term begins and anything is recorded on it
+        if term.start_date <= date.today() or existing.discount_type or existing.payments:
+            raise HTTPException(400, f"{student.name} is already enrolled in a class for this term")
+        if any(e.term.academic_year == term.academic_year and e.term.term_number > term.term_number
+               and (e.discount_type or e.payments) for e in student.enrollments):
+            raise HTTPException(400, f"{student.name} has a payment or discount in a later term of this year, "
+                                     "so the class can't change")
+        AuditLogger.log_delete(db, "enrollment", existing.id, {
+            "student_id": student.id, "term_id": term.id,
+            "class_code": existing.class_code, "serial_number": existing.serial_number,
+        })
+        db.delete(existing)
+        withdraw_from_coming_terms(db, student, after=term)  # carry_over_all refills them with the new class
+        db.flush()
 
     serial = next_serial_number(db, academic_year=term.academic_year, class_code=body.class_code)
     enrollment = Enrollment(student_id=student.id, term_id=body.term_id, class_code=body.class_code, serial_number=serial)
@@ -422,6 +476,7 @@ def create_enrollment(student_id: int, body: EnrollmentIn, db: Session = Depends
     if not student:
         raise HTTPException(404, "Student not found")
     enrollment, term = _enroll(db, student, body)
+    carry_over_all(db)
     db.commit()
     db.refresh(enrollment)
     return _to_enrollment_out(enrollment, term)
@@ -436,91 +491,6 @@ def list_student_payments(student_id: int, db: Session = Depends(get_db)):
         .order_by(StudentPayment.id)
         .all()
     )
-
-
-@router.get("/{student_id}/statement", response_model=StudentStatementOut)
-def get_student_statement(student_id: int, db: Session = Depends(get_db)):
-    """A chronological SOA from the same charge/payment ledger shown in Classes."""
-    student = db.get(Student, student_id)
-    if not student:
-        raise HTTPException(404, "Student not found")
-
-    enrollments = (
-        db.query(Enrollment)
-        .join(Term, Enrollment.term_id == Term.id)
-        .filter(Enrollment.student_id == student_id)
-        .order_by(Term.start_date, Enrollment.id)
-        .all()
-    )
-    ledger = full_ledger(db)
-    banked = {row[0] for row in bank_confirmed_ids(db)}
-    lines: list[StudentStatementLineOut] = []
-
-    for enrollment in enrollments:
-        entry = ledger[enrollment.id]
-        for charge in db.query(Charge).filter(Charge.term_id == enrollment.term_id).order_by(Charge.id):
-            if not applies_to(charge, enrollment):
-                continue
-            amount = entry["due"].get(charge.id, 0)
-            discount = round(charge.amount - amount, 2)
-            lines.append(StudentStatementLineOut(
-                id=f"charge-{enrollment.id}-{charge.id}",
-                date=charge.created_at.date(), term=enrollment.term.name,
-                description=charge.name + (f" (discount {money_label(discount)})" if discount else ""),
-                reference=generate_payment_reference(
-                    enrollment.class_code, enrollment.term.academic_year,
-                    enrollment.term.term_number, enrollment.serial_number,
-                ), debit=amount,
-            ))
-
-    payments = (
-        db.query(StudentPayment, Transaction, Enrollment, Term)
-        .join(Transaction, StudentPayment.transaction_id == Transaction.id)
-        .join(Enrollment, StudentPayment.enrollment_id == Enrollment.id)
-        .join(Term, Enrollment.term_id == Term.id)
-        .filter(Transaction.type == "income", effective_transaction_filter())
-        .order_by(Transaction.date, Transaction.id)
-        .all()
-    )
-    for payment, transaction, source_enrollment, source_term in payments:
-        used = ledger[source_enrollment.id]["paid_by"].get(payment.id, {})
-        parts = []
-        for (enrollment_id, charge_id), amount in used.items():
-            target = ledger[enrollment_id]["enrollment"]
-            if target.student_id == student_id:
-                charge = db.get(Charge, charge_id)
-                parts.append((target, charge, amount))
-        allocated = round(sum(amount for _, _, amount in parts), 2)
-        is_family = payment.family_id is not None
-        if is_family:
-            if not allocated:
-                continue
-            amount = allocated
-            label = f"Family payment allocation · {transaction.description}"
-        elif source_enrollment.student_id == student_id:
-            amount = transaction.amount
-            label = transaction.description
-        else:
-            continue
-        allocation = "; ".join(
-            f"{target.term.name} · {charge.name}: {money_label(share)}"
-            for target, charge, share in parts
-        )
-        if not is_family and amount > allocated:
-            extra = round(amount - allocated, 2)
-            allocation = (allocation + "; " if allocation else "") + f"Unallocated credit: {money_label(extra)}"
-        lines.append(StudentStatementLineOut(
-            id=f"payment-{payment.id}", date=transaction.date,
-            term=source_term.name, description=label,
-            reference=generate_payment_reference(
-                source_enrollment.class_code, source_term.academic_year,
-                source_term.term_number, source_enrollment.serial_number,
-            ), credit=amount, match_method=payment.match_method,
-            bank_confirmed=transaction.id in banked, allocation=allocation or None,
-        ))
-
-    lines.sort(key=lambda line: (line.date, 0 if line.debit else 1, line.id))
-    return StudentStatementOut(student_id=student.id, student_name=student.name, lines=lines)
 
 
 def _fee_for(db: Session, enrollment: Enrollment, charge_id: Optional[int], payment_type: Optional[str]) -> tuple[str, str]:
