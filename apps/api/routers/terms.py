@@ -52,15 +52,18 @@ def _require_unique_number(db: Session, year: int | None, number: int | None, te
         raise HTTPException(400, f"'{clash.name}' already uses that academic year and term number")
 
 
-def _require_closing_order(db: Session, start: date, closing: date | None, term_id: int | None = None) -> None:
+def _require_closing_order(
+    db: Session, start: date, end: date, closing: date | None, term_id: int | None = None,
+) -> None:
     if closing is None:
         return
     if closing < start:
         raise HTTPException(422, "Closing date must be on or after the start date")
     previous, following = neighbours(db, start, term_id)
-    if previous and closing <= closes_on(previous):
+    # Overlapping ranges (a whole-year "term") have no order to keep.
+    if previous and previous.end_date < start and closing <= closes_on(previous):
         raise HTTPException(422, f"Closing date must be after '{previous.name}' closes ({closes_on(previous)})")
-    if following and closing >= closes_on(following):
+    if following and following.start_date > end and closing >= closes_on(following):
         raise HTTPException(422, f"Closing date must be before '{following.name}' closes ({closes_on(following)})")
 
 
@@ -84,7 +87,7 @@ def create_term(body: TermIn, db: Session = Depends(get_db)):
     if body.end_date < body.start_date:
         raise HTTPException(422, "End date must be on or after the start date")
     _require_unique_number(db, body.academic_year, body.term_number)
-    _require_closing_order(db, body.start_date, body.closing_date)
+    _require_closing_order(db, body.start_date, body.end_date, body.closing_date)
     term = Term(**body.model_dump())
     db.add(term)
     db.commit()
@@ -100,7 +103,9 @@ def update_term(term_id: int, body: TermIn, db: Session = Depends(get_db)):
     if body.end_date < body.start_date:
         raise HTTPException(422, "End date must be on or after the start date")
     changes = body.model_dump(exclude_unset=True)
-    _require_closing_order(db, body.start_date, changes.get("closing_date", term.closing_date), term_id)
+    _require_closing_order(
+        db, body.start_date, body.end_date, changes.get("closing_date", term.closing_date), term_id,
+    )
     identity = {k: changes.get(k, getattr(term, k)) for k in ("academic_year", "term_number")}
     if any(identity[k] != getattr(term, k) for k in identity):
         if _has_enrollments(db, term_id):

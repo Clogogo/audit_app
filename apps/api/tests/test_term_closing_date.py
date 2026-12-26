@@ -102,3 +102,14 @@ def test_the_ai_summary_uses_the_same_cut_off(client, db_session, monkeypatch):
 
     assert seen == {"income": 30}
     assert date.fromisoformat(second["period_start"]) == date(2026, 12, 19)
+
+
+def test_an_overlapping_range_does_not_block_closing_dates(client):
+    year = _create(client, "Whole year", "2026-09-07", "2027-07-23").json()
+
+    first = _create(client, "First", "2026-09-08", "2026-12-11", "2026-12-18")
+    assert first.status_code == 201, first.text
+    edited = client.put(f"/terms/{year['id']}", json={
+        "name": "Whole year", "start_date": "2026-09-07", "end_date": "2027-07-23", "closing_date": "2027-07-30",
+    })
+    assert edited.status_code == 200, edited.text
