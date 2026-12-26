@@ -2,7 +2,7 @@
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
-from models import School, User
+from models import School, SchoolDecision, User
 from utils.auth import hash_password
 
 PASSWORD = "school-password-123"
@@ -35,6 +35,7 @@ def test_only_the_application_owner_can_review_requests(client, anon_client):
     app.dependency_overrides[get_authenticated_user] = lambda: owner_less
     try:
         assert client.get("/platform/school-requests").status_code == 403
+        assert client.get("/platform/school-requests/decisions").status_code == 403
         assert client.post("/platform/school-requests/1/approve").status_code == 403
         assert client.post("/platform/school-requests/1/reject").status_code == 403
     finally:
@@ -99,3 +100,28 @@ def test_joining_an_existing_school_does_not_email_the_owner(anon_client, db_ses
     with patch("routers.auth.send_school_request_email") as sent, patch("routers.auth.send_admin_new_account_email"):
         _verify(anon_client, _register(anon_client, "joiner@mls.example", "MLS"))
     sent.assert_not_called()
+
+
+def test_each_decision_records_who_made_it_and_survives_a_rejection(platform_admin_client, anon_client, db_session):
+    _verify(anon_client, _register(anon_client, "kept@new.example", "Kept Academy"))
+    _register(anon_client, "gone@new.example", "Gone Academy")
+    kept, gone = _school_id(db_session, "Kept Academy"), _school_id(db_session, "Gone Academy")
+
+    assert platform_admin_client.post(f"/platform/school-requests/{kept}/approve").status_code == 200
+    assert platform_admin_client.post(f"/platform/school-requests/{gone}/reject").status_code == 200
+
+    db_session.expire_all()
+    records = db_session.query(SchoolDecision).order_by(SchoolDecision.id).all()
+    assert [(r.decision, r.school_name, r.registrant_email, r.decided_by) for r in records] == [
+        ("approved", "Kept Academy", "kept@new.example", "owner@example.com"),
+        ("rejected", "Gone Academy", "gone@new.example", "owner@example.com"),
+    ]
+    assert all(r.decided_at for r in records)
+
+    history = platform_admin_client.get("/platform/school-requests/decisions").json()
+    assert [(row["decision"], row["school_name"]) for row in history] == [
+        ("rejected", "Gone Academy"), ("approved", "Kept Academy"),
+    ]
+    assert history[0]["decided_by"] == "owner@example.com"
+    assert history[0]["registrant_email"] == "gone@new.example"
+    assert history[0]["decided_at"]

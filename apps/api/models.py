@@ -35,6 +35,20 @@ class School(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class SchoolDecision(Base):
+    """The application owner's approvals and rejections. Deliberately not a school's
+    data: a rejection deletes the school, and no school may read these."""
+    __tablename__ = "school_decisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    reviewed_school_id: Mapped[int] = mapped_column(Integer)  # no foreign key: the school may be deleted
+    school_name: Mapped[str] = mapped_column(String(200))
+    registrant_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    decision: Mapped[str] = mapped_column(String(20))
+    decided_by: Mapped[str] = mapped_column(String(255))
+    decided_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class TenantMixin:
     school_id: Mapped[int] = mapped_column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), nullable=False, default=1, index=True)
 

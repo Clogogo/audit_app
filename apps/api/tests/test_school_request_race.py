@@ -33,7 +33,7 @@ def test_a_rejection_during_an_approval_cannot_delete_the_school():
     def reject_from_elsewhere():
         with SessionLocal() as db:
             try:
-                school_registration.reject(db, school_id)
+                school_registration.reject(db, school_id, "second owner")
                 outcome.append("rejected")
             except school_registration.RegistrationError as error:
                 outcome.append(error.status_code)
@@ -46,7 +46,7 @@ def test_a_rejection_during_an_approval_cannot_delete_the_school():
 
     with patch.object(school_registration.AuditLogger, "log_action", reject_mid_approval):
         with SessionLocal() as db:
-            school_registration.approve(db, school_id)
+            school_registration.approve(db, school_id, "first owner")
     other.join(timeout=10)
 
     assert outcome == [404]

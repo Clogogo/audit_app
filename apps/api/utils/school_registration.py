@@ -1,7 +1,9 @@
 """The application owner's review of new schools, shared by the API and the command-line script."""
 from sqlalchemy.orm import Session
 
-from models import Base, PasswordResetToken, Role, RolePermission, School, SchoolMembership, User
+from models import (
+    Base, PasswordResetToken, Role, RolePermission, School, SchoolDecision, SchoolMembership, User,
+)
 from utils.audit import AuditLogger
 
 
@@ -45,7 +47,7 @@ def list_pending(db: Session) -> list[dict]:
     ]
 
 
-def approve(db: Session, school_id: int) -> tuple[str, str]:
+def approve(db: Session, school_id: int, decided_by: str) -> tuple[str, str]:
     """Activate the school and its first administrator; returns (school name, administrator email)."""
     school = _pending_school(db, school_id)
     db.info["school_id"] = school.id
@@ -63,6 +65,10 @@ def approve(db: Session, school_id: int) -> tuple[str, str]:
     membership.is_active = True
     membership.user.is_active = True
     name, email = school.name, membership.user.email
+    db.add(SchoolDecision(
+        reviewed_school_id=school.id, school_name=name, registrant_email=email,
+        decision="approved", decided_by=decided_by,
+    ))
     AuditLogger.log_action(
         db, "school", school.id, "owner_approved_registration",
         new_values={"school_name": name, "registrant_email": email},
@@ -71,13 +77,19 @@ def approve(db: Session, school_id: int) -> tuple[str, str]:
     return name, email
 
 
-def reject(db: Session, school_id: int) -> None:
+def reject(db: Session, school_id: int, decided_by: str) -> None:
     """Remove a pending claim so a legitimate registration can retry the name."""
     school = _pending_school(db, school_id)
     registrant_ids = [user_id for (user_id,) in db.query(SchoolMembership.user_id).filter(
         SchoolMembership.school_id == school.id,
     ).all()]
     db.info["school_id"] = school.id
+    registrant = db.get(User, registrant_ids[0]) if registrant_ids else None
+    db.add(SchoolDecision(
+        reviewed_school_id=school.id, school_name=school.name,
+        registrant_email=registrant.email if registrant else None,
+        decision="rejected", decided_by=decided_by,
+    ))
     role_ids = [role_id for (role_id,) in db.query(Role.id).filter(Role.school_id == school.id).all()]
     if role_ids:
         db.query(RolePermission).filter(RolePermission.role_id.in_(role_ids)).delete(synchronize_session=False)
