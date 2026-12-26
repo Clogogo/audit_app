@@ -920,3 +920,36 @@ export const approveSchoolRequest = (id: number) =>
 
 export const rejectSchoolRequest = (id: number) =>
   api.post<{ message: string }>(`/platform/school-requests/${id}/reject`).then(unwrap);
+
+// ── Payment checklist ─────────────────────────────────────────────────────────
+
+export interface ChecklistRow {
+  transaction_id: number;
+  date: string;
+  amount: number;
+  description: string;
+  payment_id: number | null;
+  student_id: number | null;
+  student_name: string | null;
+  class_code: string | null;
+  verified: boolean;
+  receipt_number: string | null;
+  complete: boolean;
+}
+
+export const getPaymentChecklist = (termId: number) =>
+  api.get<ChecklistRow[]>('/payment-checklist', { params: { term_id: termId } }).then(unwrap);
+
+export const uploadReceipt = (paymentId: number, receiptNumber: string, file: File) => {
+  const form = new FormData();
+  form.append('receipt_number', receiptNumber);
+  form.append('file', file);
+  return api
+    .post<{ receipt_number: string }>(`/payment-checklist/${paymentId}/receipt`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    .then(unwrap);
+};
+
+export const getReceiptPhoto = (paymentId: number) =>
+  api.get<Blob>(`/payment-checklist/${paymentId}/receipt`, { responseType: 'blob' }).then(unwrap);

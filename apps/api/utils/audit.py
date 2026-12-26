@@ -8,7 +8,7 @@ from models import AuditLog
 
 
 def student_payment_values(payment) -> dict:
-    return {k: getattr(payment, k) for k in ("enrollment_id", "transaction_id", "match_method", "payment_type", "charge_id", "family_id")}
+    return {k: getattr(payment, k) for k in ("enrollment_id", "transaction_id", "match_method", "payment_type", "charge_id", "family_id", "receipt_number")}
 
 
 def payment_type_values(payment_type) -> dict:

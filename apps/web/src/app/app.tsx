@@ -36,6 +36,7 @@ const ClassDetail = lazy(() => import('../pages/ClassDetail').then(m => ({ defau
 const Classes = lazy(() => import('../pages/Classes').then(m => ({ default: m.Classes })));
 const Families = lazy(() => import('../pages/Families').then(m => ({ default: m.Families })));
 const FamilyDetail = lazy(() => import('../pages/FamilyDetail').then(m => ({ default: m.FamilyDetail })));
+const PaymentChecklist = lazy(() => import('../pages/PaymentChecklist').then(m => ({ default: m.PaymentChecklist })));
 const Payments = lazy(() => import('../pages/Payments').then(m => ({ default: m.Payments })));
 const Payroll = lazy(() => import('../pages/Payroll').then(m => ({ default: m.Payroll })));
 const ChartOfAccounts = lazy(() => import('../pages/ChartOfAccounts').then(m => ({ default: m.ChartOfAccounts })));
@@ -117,6 +118,7 @@ export function App() {
                         <Route path="/enrollment/families/:id" element={<PermissionRoute permission="transactions"><FamilyDetail /></PermissionRoute>} />
                         <Route path="/enrollment/classes/:code" element={<PermissionRoute permission="transactions"><ClassDetail /></PermissionRoute>} />
                         <Route path="/enrollment/payments" element={<PermissionRoute permission="transactions"><Payments /></PermissionRoute>} />
+                        <Route path="/enrollment/checklist" element={<PermissionRoute permission="transactions"><PaymentChecklist /></PermissionRoute>} />
                         <Route path="/enrollment/payment-types" element={<Navigate to="/enrollment/payments" replace />} />
                         <Route path="/staff/loans" element={<PermissionRoute permission="staff"><StaffLoans /></PermissionRoute>} />
                         <Route path="/staff/advances" element={<PermissionRoute permission="staff"><AdvancePayments /></PermissionRoute>} />

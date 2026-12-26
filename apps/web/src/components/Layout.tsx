@@ -57,6 +57,7 @@ const enrollmentSubItems = [
   { to: '/enrollment/classes', icon: BookOpen, label: 'Classes' },
   { to: '/enrollment/families', icon: Users, label: 'Families' },
   { to: '/enrollment/payments', icon: Wallet, label: 'Payments' },
+  { to: '/enrollment/checklist', icon: ClipboardCheck, label: 'Payment Checklist' },
 ];
 
 const bankingSubItems = [

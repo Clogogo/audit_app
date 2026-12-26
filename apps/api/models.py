@@ -670,6 +670,7 @@ class StudentPayment(TenantMixin, Base):
     invoice/amount-due tracking, per Lucky's call to keep this a matcher,
     not a billing system."""
     __tablename__ = "student_payments"
+    __table_args__ = (UniqueConstraint("school_id", "receipt_number", name="uq_student_payments_receipt_number"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     enrollment_id: Mapped[int] = mapped_column(Integer, ForeignKey("enrollments.id", ondelete="CASCADE"))
@@ -679,6 +680,10 @@ class StudentPayment(TenantMixin, Base):
     charge_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("charges.id"), nullable=True)  # which charge this money was recorded against
     # set when the money is the whole family's; enrollment_id is then just one member's
     family_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("families.id"), nullable=True)
+    # the school receipt issued for this money; the photo is kept here because the server's disk is wiped on redeploy
+    receipt_number: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    receipt_data: Mapped[Optional[str]] = mapped_column(Text, nullable=True, deferred=True)  # base64
+    receipt_mime: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     enrollment: Mapped["Enrollment"] = relationship("Enrollment", back_populates="payments")
