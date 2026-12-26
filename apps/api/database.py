@@ -124,6 +124,7 @@ def initialize_database() -> None:
             "discount_charge_ids TEXT",
         ],
         "terms": [
+            "closing_date DATE",
             "term_number INTEGER",
             "academic_year INTEGER",
         ],

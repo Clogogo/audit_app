@@ -537,6 +537,7 @@ class Term(TenantMixin, Base):
     academic_year: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # e.g. 2026 for the 2026/2027 school year — shared by all terms of that year, so student serial numbers pool across them instead of resetting each term
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date] = mapped_column(Date)
+    closing_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)  # books close; blank means end_date
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 

@@ -182,6 +182,10 @@ export interface Term {
   name: string;
   start_date: string;
   end_date: string;
+  closing_date: string | null;
+  /** The dates whose money counts for this term. */
+  period_start: string;
+  period_end: string;
   term_number?: number | null;
   academic_year?: number | null;
   created_at: string;
@@ -191,6 +195,7 @@ export interface TermCreate {
   name: string;
   start_date: string;
   end_date: string;
+  closing_date?: string | null;
   term_number?: number | null;
   academic_year?: number | null;
 }

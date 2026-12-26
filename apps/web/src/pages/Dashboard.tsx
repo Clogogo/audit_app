@@ -169,7 +169,7 @@ export function Dashboard() {
   }, []);
   if (terms === null) return null;
   const today = todayLocal();
-  const current = terms.find((t) => t.start_date <= today && today <= t.end_date) ?? null;
+  const current = terms.find((t) => t.period_start <= today && today <= t.period_end) ?? null;
   return <DashboardView terms={terms} initialTerm={current} />;
 }
 
@@ -184,8 +184,8 @@ function DashboardView({ terms, initialTerm }: { terms: Term[]; initialTerm: Ter
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const start = selectedTerm ? selectedTerm.start_date : `${selectedYear}-01-01`;
-  const end   = selectedTerm ? selectedTerm.end_date   : `${selectedYear}-12-31`;
+  const start = selectedTerm ? selectedTerm.period_start : `${selectedYear}-01-01`;
+  const end   = selectedTerm ? selectedTerm.period_end     : `${selectedYear}-12-31`;
   const aiSummary = useAISummary(start, end, selectedTerm?.id);
 
   useEffect(() => {

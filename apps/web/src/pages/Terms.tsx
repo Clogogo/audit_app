@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { useEscapeKey } from '../hooks';
 import { apiError } from '../components/enrollment/shared';
 
-const EMPTY_FORM: TermCreate = { name: '', start_date: '', end_date: '', term_number: null, academic_year: null };
+const EMPTY_FORM: TermCreate = { name: '', start_date: '', end_date: '', closing_date: '', term_number: null, academic_year: null };
 
 function formatRange(start: string, end: string) {
   const opts: Intl.DateTimeFormatOptions = { day: '2-digit', month: 'short', year: 'numeric' };
@@ -38,7 +38,7 @@ export function Terms() {
   const openAdd = () => { setEditingTerm(null); setForm(EMPTY_FORM); setError(null); setShowForm(true); };
   const openEdit = (t: Term) => {
     setEditingTerm(t);
-    setForm({ name: t.name, start_date: t.start_date, end_date: t.end_date, term_number: t.term_number ?? null, academic_year: t.academic_year ?? null });
+    setForm({ name: t.name, start_date: t.start_date, end_date: t.end_date, closing_date: t.closing_date ?? '', term_number: t.term_number ?? null, academic_year: t.academic_year ?? null });
     setError(null);
     setShowForm(true);
   };
@@ -55,6 +55,10 @@ export function Terms() {
       setError('End date must be on or after the start date.');
       return;
     }
+    if (form.closing_date && form.closing_date < form.start_date) {
+      setError('Closing date must be on or after the start date.');
+      return;
+    }
     const year = form.academic_year;
     if (year && (year < 2000 || year > 2099)) {
       setError('Academic year must be four digits, for example 2026.');
@@ -64,9 +68,9 @@ export function Terms() {
     setError(null);
     try {
       if (editingTerm) {
-        await updateTerm(editingTerm.id, form);
+        await updateTerm(editingTerm.id, { ...form, closing_date: form.closing_date || null });
       } else {
-        await createTerm(form);
+        await createTerm({ ...form, closing_date: form.closing_date || null });
       }
       closeForm();
       load();
@@ -133,6 +137,7 @@ export function Terms() {
                       <p className="text-sm font-medium truncate">{t.name}</p>
                       <p className="text-xs text-muted-foreground">
                         {formatRange(t.start_date, t.end_date)}
+                        {t.closing_date ? ` · Closes ${t.closing_date}` : ''}
                         {t.term_number ? ` · Term ${t.term_number}` : ''}
                         {t.academic_year ? ` · ${t.academic_year}/${t.academic_year + 1}` : ''}
                       </p>
@@ -248,6 +253,20 @@ export function Terms() {
                     className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                 </div>
+              </div>
+              <div>
+                <label htmlFor="term-closing" className="block text-xs font-medium text-foreground mb-1">Closing Date</label>
+                <input
+                  id="term-closing"
+                  type="date"
+                  value={form.closing_date ?? ''}
+                  aria-describedby="term-closing-hint"
+                  onChange={(e) => setForm((f) => ({ ...f, closing_date: e.target.value }))}
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+                <p id="term-closing-hint" className="text-xs text-muted-foreground mt-1">
+                  Money dated after this counts for the next term. Leave blank to close on the end date.
+                </p>
               </div>
             </div>
 
