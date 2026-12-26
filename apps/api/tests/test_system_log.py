@@ -57,19 +57,19 @@ def test_application_log_lines_are_recorded(db_session):
     ]
 
 
-def test_listing_is_newest_first_and_can_be_filtered_and_paged(admin_client, db_session):
+def test_listing_is_newest_first_and_can_be_filtered_and_paged(platform_admin_client, db_session):
     logger.info("one")
     logger.warning("two")
     logger.info("three")
     system_log.flush()
     system_log.enabled = False  # keep these reads out of the list
 
-    newest = admin_client.get("/system-log", params={"limit": 2}).json()
-    older = admin_client.get("/system-log", params={"before_id": newest[-1]["id"]}).json()
+    newest = platform_admin_client.get("/system-log", params={"limit": 2}).json()
+    older = platform_admin_client.get("/system-log", params={"before_id": newest[-1]["id"]}).json()
 
     assert [r["message"] for r in newest] == ["three", "two"]
     assert [r["message"] for r in older] == ["one"]
-    assert [r["message"] for r in admin_client.get("/system-log?level=WARNING").json()] == ["two"]
+    assert [r["message"] for r in platform_admin_client.get("/system-log?level=WARNING").json()] == ["two"]
 
 
 def test_tracebacks_keep_the_error_type_and_place_but_not_its_values(db_session):
@@ -120,7 +120,7 @@ def test_server_start_is_recorded(db_session):
 
 
 def test_only_admins_can_read_it(client):
-    assert client.get("/system-log").status_code == 403
+    assert client.get("/system-log").status_code == 401
 
 
 def test_null_characters_are_removed(admin_client, db_session):

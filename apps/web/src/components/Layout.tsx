@@ -36,6 +36,7 @@ import {
   BookMarked,
   BookOpen,
   ClipboardCheck,
+  Settings,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useAuth } from '../contexts/AuthContext';
@@ -66,9 +67,9 @@ const bankingSubItems = [
 ];
 
 const bottomNavItems = [
-  { to: '/library', icon: BookMarked, label: 'Library', permission: 'inventory' },
-  { to: '/audit-log', icon: ScrollText, label: 'Audit Log', permission: 'audit_log' },
-  { to: '/system-log', icon: Server, label: 'System Log', permission: 'user_management' },
+  { to: '/library', icon: BookMarked, label: 'Library', permission: 'inventory', platformAdminOnly: false },
+  { to: '/audit-log', icon: ScrollText, label: 'Audit Log', permission: 'audit_log', platformAdminOnly: false },
+  { to: '/system-log', icon: Server, label: 'System Log', permission: undefined, platformAdminOnly: true },
 ];
 
 const taxSubItems = [
@@ -95,6 +96,7 @@ const inventorySubItems = [
 ];
 
 const accessSubItems = [
+  { to: '/settings', icon: Settings, label: 'Settings' },
   { to: '/school-profile', icon: Building, label: 'School Profile' },
   { to: '/user-management', icon: ShieldCheck, label: 'User Management' },
   { to: '/role-management', icon: Shield, label: 'Role Management' },
@@ -115,14 +117,15 @@ function PendingBadge({ count }: { count: number }) {
 export function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, logout } = useAuth();
+  const { user, logout, schools, activeSchoolId, selectSchool } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   // School branding (name + logo) for the sidebar/top-bar headers — cached
   // across Layout remounts so navigation never flashes stale branding.
   const schoolProfile = useSchoolProfile();
 
-  const schoolName = schoolProfile?.name?.trim() || 'FinanceAudit';
+  const selectedSchool = schools.find((school) => school.id === activeSchoolId);
+  const schoolName = selectedSchool?.name || schoolProfile?.name?.trim() || 'FinanceAudit';
   const schoolLogo = schoolProfile?.logo ?? null;
 
   const visibleTopNavItems = topNavItems.filter(
@@ -131,14 +134,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const canManageUsers = hasPermission(user, 'user_management');
   const pendingAccounts = usePendingAccounts(canManageUsers);
-  const visibleBottomNavItems = bottomNavItems.filter(({ permission }) => hasPermission(user, permission));
+  const visibleBottomNavItems = bottomNavItems.filter((item) =>
+    item.platformAdminOnly ? user?.is_platform_admin : hasPermission(user, item.permission!)
+  );
 
   const isTaxActive = location.pathname.startsWith('/tax');
   const isStaffActive = location.pathname.startsWith('/staff');
   const isBankingActive = ['/banks', '/upload', '/reconciliation', '/reports', '/bank-reports'].some(
     (p) => location.pathname === p
   );
-  const isAccessActive = ['/school-profile', '/user-management', '/role-management'].includes(location.pathname);
+  const isAccessActive = ['/settings', '/school-profile', '/user-management', '/role-management'].includes(location.pathname);
   const isInventoryActive = location.pathname.startsWith('/inventory');
   const isEnrollmentActive = location.pathname.startsWith('/enrollment');
   const [taxOpen, setTaxOpen] = useState(isTaxActive);
@@ -578,13 +583,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <span className="truncate font-bold">{schoolName}</span>
           </div>
           <ThemeToggle />
-          <UserMenu user={user} onLogout={handleLogout} />
+          <UserMenu user={user} onLogout={handleLogout} schools={schools} activeSchoolId={activeSchoolId} onSelectSchool={selectSchool} />
         </header>
 
         {/* Desktop top bar */}
         <header className="hidden md:flex items-center justify-end gap-3 px-8 py-3 border-b bg-card sticky top-0 z-30">
           <ThemeToggle />
-          <UserMenu user={user} onLogout={handleLogout} />
+          <UserMenu user={user} onLogout={handleLogout} schools={schools} activeSchoolId={activeSchoolId} onSelectSchool={selectSchool} />
         </header>
 
         <main className="flex-1 overflow-auto">

@@ -19,6 +19,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { getComputedFinancialStatements, getTaxYears, downloadComputedFinancialStatements } from '../api/client';
+import { readSchoolItem, schoolKey } from '../lib/activeSchool';
 import type {
   ComputedFinancialStatements,
   FSLineItem,
@@ -1041,20 +1042,20 @@ export function FinancialStatements() {
   // Loan entries — load from localStorage when period changes, persist on edit
   useEffect(() => {
     if (!startDate || !endDate) return;
-    const saved = localStorage.getItem(`fs_loans_${startDate}_${endDate}`);
+    const saved = readSchoolItem(`fs_loans_${startDate}_${endDate}`);
     setLoanEntries(saved ? (JSON.parse(saved) as LoanEntry[]) : []);
-    const savedStaff = localStorage.getItem(`fs_staff_loans_${startDate}_${endDate}`);
+    const savedStaff = readSchoolItem(`fs_staff_loans_${startDate}_${endDate}`);
     setStaffLoanEntries(savedStaff ? (JSON.parse(savedStaff) as StaffLoanEntry[]) : []);
   }, [startDate, endDate]);
 
   useEffect(() => {
     if (!startDate || !endDate) return;
-    localStorage.setItem(`fs_loans_${startDate}_${endDate}`, JSON.stringify(loanEntries));
+    localStorage.setItem(schoolKey(`fs_loans_${startDate}_${endDate}`), JSON.stringify(loanEntries));
   }, [loanEntries, startDate, endDate]);
 
   useEffect(() => {
     if (!startDate || !endDate) return;
-    localStorage.setItem(`fs_staff_loans_${startDate}_${endDate}`, JSON.stringify(staffLoanEntries));
+    localStorage.setItem(schoolKey(`fs_staff_loans_${startDate}_${endDate}`), JSON.stringify(staffLoanEntries));
   }, [staffLoanEntries, startDate, endDate]);
 
   const handleAddLoan = () =>

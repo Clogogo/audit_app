@@ -15,6 +15,7 @@ from database import get_db
 from models import PayrollEntry, PayrollReconciliation, Staff, Transaction
 from utils.auth import require_permission
 from utils.payroll_recon import ScheduleError, ScheduleRow, check_account, link_and_fill, parse_schedule_full, reconcile, within_tolerance
+from utils.transaction_splits import effective_transaction_filter
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +158,7 @@ def _bank_payments(year: int, month: int, db: Session) -> list:
     month_start = date(year, month, 1)
     month_end = date(year, month, calendar.monthrange(year, month)[1])
     return db.query(Transaction).filter(
+        effective_transaction_filter(),
         Transaction.type == "expense", Transaction.category == SALARY_CATEGORY,
         Transaction.date >= month_start, Transaction.date <= month_end,
     ).all()

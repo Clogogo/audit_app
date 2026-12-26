@@ -1,9 +1,11 @@
-import { Check, ChevronDown, Copy, Pencil, Plus, UserPlus } from 'lucide-react';
+import { useState } from 'react';
+import { Check, ChevronDown, Copy, FileText, Pencil, Plus, UserPlus } from 'lucide-react';
 import type { EnrollmentForTerm, Student } from '../../api/types';
 import { cn } from '../../lib/utils';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { StudentCharges } from './StudentCharges';
+import { StudentStatementDialog } from './StudentStatementDialog';
 import { money } from './shared';
 
 interface Props {
@@ -23,6 +25,7 @@ interface Props {
 
 /** One student: reference, balance, and their fees when opened. */
 export function StudentRow({ student: s, row, open, copied, onToggle, onCopy, onEdit, onEnroll, onAddPayment, onDiscount, onChanged }: Props) {
+  const [showStatement, setShowStatement] = useState(false);
   const balance = row ? Math.round((row.brought_forward + row.total_due - row.paid) * 100) / 100 : 0;
   return (
     <li className={cn('py-3', !s.is_active && 'opacity-60')}>
@@ -53,6 +56,9 @@ export function StudentRow({ student: s, row, open, copied, onToggle, onCopy, on
         )}
 
         <div className="flex shrink-0 items-center gap-1">
+          <Button size="sm" variant="outline" onClick={() => setShowStatement(true)} aria-label={`Statement of Account for ${s.name}`}>
+            <FileText className="h-3.5 w-3.5" /> Statement
+          </Button>
           {onEnroll && (
             <Button size="sm" variant="outline" onClick={onEnroll}>
               <UserPlus className="h-3.5 w-3.5" /> Enroll
@@ -80,6 +86,7 @@ export function StudentRow({ student: s, row, open, copied, onToggle, onCopy, on
           </Button>
         </div>
       )}
+      {showStatement && <StudentStatementDialog studentId={s.id} studentName={s.name} onClose={() => setShowStatement(false)} />}
     </li>
   );
 }

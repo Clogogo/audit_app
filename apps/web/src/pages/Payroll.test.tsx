@@ -2,7 +2,7 @@ import { act, within, fireEvent, render, screen, waitFor } from '@testing-librar
 import { AppDialogs } from '../components/AppDialogs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Payroll } from './Payroll';
-import { addOtherDeduction, computePayroll, createTeacherBonus, getSavedReconciliation, getBonusTypes, getNextPayrollMonth, getTerms, listStaffMembers, processPayroll, reconcilePayroll, updateStaffMember } from '../api/client';
+import { addOtherDeduction, computePayroll, createTeacherBonus, getSavedReconciliation, getBonusTypes, getNextPayrollMonth, getTerms, listStaffMembers, processPayroll, reconcilePayroll, resetPayroll, updateStaffMember } from '../api/client';
 import type { BonusType, PayrollLine, PayrollReconcileLine, PayrollReconcileResult, StaffMember } from '../api/types';
 
 vi.mock('../api/client', () => ({
@@ -191,6 +191,46 @@ describe('Payroll page', () => {
     expect(vi.mocked(processPayroll).mock.calls[0][2].map((l) => l.staff_id)).toEqual([2]);
   });
 
+  it('keeps the skipped staff of the month moved on to when an earlier reset finishes late', async () => {
+    let finish!: () => void;
+    vi.mocked(resetPayroll).mockReturnValue(new Promise((resolve) => { finish = () => resolve(undefined as never); }));
+    vi.mocked(computePayroll).mockImplementation(async (_year, month) => month === 3
+      ? [{ ...staffLine(1, 'Ada Obi', 15000), is_paid: true, entry_id: 1 }]
+      : [staffLine(1, 'Ada Obi', 15000)]);
+    render(<><Payroll /><AppDialogs /></>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Payroll' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, Edit Payroll' }));
+    await waitFor(() => expect(resetPayroll).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Skip' }));
+    expect(screen.queryByRole('button', { name: 'Skip' })).not.toBeInTheDocument();
+
+    await act(async () => finish());
+
+    expect(screen.queryByRole('button', { name: 'Skip' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/March 2026 payroll is now editable/)).not.toBeInTheDocument();
+  });
+
+  it('does not show one month\'s processing result under another', async () => {
+    let finish!: (value: never) => void;
+    vi.mocked(reconcilePayroll).mockResolvedValue(result([scheduleLine(1, 'Ada Obi', 15000), scheduleLine(2, 'Bola Eze', 20000)]));
+    vi.mocked(processPayroll).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    render(<Payroll />);
+    await screen.findByText('March 2026 Payroll');
+    await loadSchedule();
+    const button = await processButton();
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(processPayroll).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+    await screen.findByText('April 2026 Payroll');
+
+    await act(async () => finish([{ id: 1, staff_id: 1, full_name: 'Ada Obi', net_salary: 15000, paid_amount: 15018.6, bonus: 0 }] as never));
+
+    expect(screen.queryByText(/Ada Obi: bank paid/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/payroll processed and matched/)).not.toBeInTheDocument();
+  });
+
   it('lists the server\'s reasons when it refuses to process', async () => {
     vi.mocked(reconcilePayroll).mockResolvedValue(result([scheduleLine(1, 'Ada Obi', 15000), scheduleLine(2, 'Bola Eze', 20000)]));
     vi.mocked(processPayroll).mockRejectedValue({ response: { status: 422, data: { detail: {
@@ -294,6 +334,22 @@ describe('Payroll page', () => {
       await act(async () => save({ staff_id: 1, other_deductions: 2000, net_salary: 13000 }));
 
       expect(computePayroll).toHaveBeenLastCalledWith(2026, 4);
+    });
+
+    it('does not write a saved deduction into the month moved on to', async () => {
+      let save!: (value: { staff_id: number; other_deductions: number; net_salary: number }) => void;
+      vi.mocked(getSavedReconciliation).mockResolvedValueOnce(gap(2000));
+      vi.mocked(addOtherDeduction).mockReturnValue(new Promise((resolve) => { save = resolve; }));
+      await deduct();
+      await waitFor(() => expect(addOtherDeduction).toHaveBeenCalled());
+      fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+      await waitFor(() => expect(computePayroll).toHaveBeenLastCalledWith(2026, 4));
+      await screen.findAllByRole('button', { name: 'Skip' });
+
+      await act(async () => save({ staff_id: 1, other_deductions: 2000, net_salary: 13000 }));
+
+      expect(screen.getAllByTitle('Amount').map((i) => (i as HTMLInputElement).value)).not.toContain('2000');
+      expect(screen.queryByText(/was added to Ada Obi/)).not.toBeInTheDocument();
     });
 
     it('reopens the schedule saved for the month without uploading anything', async () => {

@@ -7,16 +7,18 @@ from collections import defaultdict
 from fastapi import APIRouter, Depends, HTTPException, Query
 from utils.auth import require_permission
 from utils.errors import get_or_404
-from sqlalchemy.orm import Session
-from sqlalchemy import func, select as sa_select
+from sqlalchemy.orm import Session, aliased, selectinload
+from sqlalchemy import func, or_, select as sa_select
 
 from database import get_db
 from llm_providers import get_llm_client
-from models import Transaction, AuditLog, BankAccount, Staff, PayrollEntry, Term
+from models import Transaction, AuditLog, BankAccount, Staff, PayrollEntry, Term, StudentPayment, BankTransaction, AppSettings
 from pydantic import BaseModel as _BaseModel
 from schemas import TransactionCreate, TransactionOut, TransactionPage, TransactionUpdate, TransactionSummary, TransactionAISummary, MonthlySummary
+from schemas import TransactionSplitRequest
 from routers.bank_statements import _transfer_is_income, _is_intra_account_transfer
 from utils.account_suggestions import NON_TRADING
+from utils.transaction_splits import effective_transaction_filter
 
 
 
@@ -52,15 +54,23 @@ def list_transactions(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
-    q = db.query(Transaction)
+    q = db.query(Transaction).options(selectinload(Transaction.split_lines)).filter(Transaction.split_parent_id.is_(None))
     if type:
         q = q.filter(Transaction.type == type)
     if category:
         cats = [c.strip() for c in category.split(",") if c.strip()]
         if len(cats) == 1:
-            q = q.filter(Transaction.category.ilike(f"%{cats[0]}%"))
+            child = aliased(Transaction)
+            q = q.filter(or_(
+                Transaction.category.ilike(f"%{cats[0]}%"),
+                db.query(child.id).filter(child.split_parent_id == Transaction.id, child.category.ilike(f"%{cats[0]}%")).exists(),
+            ))
         elif cats:
-            q = q.filter(Transaction.category.in_(cats))
+            child = aliased(Transaction)
+            q = q.filter(or_(
+                Transaction.category.in_(cats),
+                db.query(child.id).filter(child.split_parent_id == Transaction.id, child.category.in_(cats)).exists(),
+            ))
     if bank:
         q = q.filter(Transaction.bank.ilike(f"%{bank}%"))
     if vendor:
@@ -107,7 +117,8 @@ def get_summary(
     # Money moved between the school's own accounts, or held for someone else (NON_TRADING categories), is neither
     # income nor expense: it is left out of every total and chart below. It still moves the headline balance (see
     # internal_net), so that balance keeps reconciling with Bank Account Reports' book balance.
-    shown_conds = [*base_conds, Transaction.category.notin_(list(NON_TRADING))]
+    effective = effective_transaction_filter()
+    shown_conds = [*base_conds, effective, Transaction.category.notin_(list(NON_TRADING))]
 
     # Total income / expense via SQL SUM — no full ORM load
     income_total: float = db.execute(
@@ -124,7 +135,7 @@ def get_summary(
         (total if tx_type == "income" else -total)
         for tx_type, total in db.execute(
             sa_select(Transaction.type, func.sum(Transaction.amount))
-            .where(Transaction.type.in_(["income", "expense"]), Transaction.category.in_(list(NON_TRADING)), *base_conds)
+            .where(Transaction.type.in_(["income", "expense"]), effective, Transaction.category.in_(list(NON_TRADING)), *base_conds)
             .group_by(Transaction.type)
         ).all()
     )
@@ -323,6 +334,7 @@ def _build_term_forecast(term: Term, summary: TransactionSummary, db: Session) -
             Transaction.category == "Salary and Wages",
             Transaction.date >= term.start_date,
             Transaction.date <= term.end_date,
+            effective_transaction_filter(),
         )
     ).scalar() or 0.0
 
@@ -447,7 +459,7 @@ def get_ai_summary(
 
     forecast = _build_term_forecast(term, summary, db) if term is not None else None
 
-    cache_key = _ai_summary_cache_key(start_date, end_date, bank, vendor, summary, forecast)
+    cache_key = (db.info.get("school_id"), _ai_summary_cache_key(start_date, end_date, bank, vendor, summary, forecast))
     cached = _AI_SUMMARY_CACHE.get(cache_key)
     if cached is not None:
         return TransactionAISummary(narrative=cached, available=True)
@@ -524,14 +536,138 @@ def create_transaction(data: TransactionCreate, db: Session = Depends(get_db)):
     return tx
 
 
+def _has_loan_or_stock_link(db: Session, tx_ids: list[int]) -> bool:
+    """Records whose link to a transaction would be left behind, or silently cleared, by splitting."""
+    from models import AdvancePayment, SchoolLoan, SchoolLoanPayment, StaffLoanPayment, StockMovement
+
+    return any(
+        db.query(model.id).filter(model.transaction_id.in_(tx_ids)).first()
+        for model in (SchoolLoan, SchoolLoanPayment, StaffLoanPayment, AdvancePayment, StockMovement)
+    )
+
+
+_LINKED_MESSAGE = "A loan, advance or stock record points at this transaction. Unlink it before changing the split."
+
+
+@router.put("/{tx_id}/splits", response_model=TransactionOut)
+def replace_transaction_splits(tx_id: int, data: TransactionSplitRequest, db: Session = Depends(get_db)):
+    """Set categorized accounting lines under one bank-facing transaction."""
+    tx = db.get(Transaction, tx_id)
+    if not tx:
+        raise HTTPException(404, "Transaction not found")
+    settings = db.query(AppSettings).first()
+    if settings is not None and not settings.transaction_splits_enabled:
+        raise HTTPException(409, "Transaction splitting is disabled in Settings")
+    if tx.split_parent_id is not None or tx.type == "transfer":
+        raise HTTPException(400, "Only an unsplit income or expense transaction can be split")
+    if tx.is_potential_duplicate and not tx.duplicate_reviewed:
+        raise HTTPException(409, "Resolve this possible duplicate before splitting it")
+    old_lines = db.query(Transaction).filter(Transaction.split_parent_id == tx.id).all()
+    old_line_ids = [line.id for line in old_lines]
+    if _has_loan_or_stock_link(db, [tx.id, *old_line_ids]):
+        raise HTTPException(409, _LINKED_MESSAGE)
+    payroll_link_filter = PayrollEntry.transaction_id == tx.id
+    if old_line_ids:
+        payroll_link_filter = or_(payroll_link_filter, PayrollEntry.transaction_id.in_(old_line_ids))
+    linked_payroll = db.query(PayrollEntry).filter(payroll_link_filter).all()
+    salary_line_count = sum(1 for line in data.lines if line.category.strip().casefold() == "salary and wages".casefold())
+    if linked_payroll and (len(linked_payroll) != 1 or salary_line_count != 1):
+        raise HTTPException(
+            409,
+            "This transaction is linked to payroll. Keep exactly one Salary and Wages split line to move that payroll link safely, or reset payroll first.",
+        )
+    if old_lines and db.query(StudentPayment.id).filter(
+        StudentPayment.transaction_id.in_([line.id for line in old_lines])
+    ).first():
+        raise HTTPException(409, "Unlink student payments from the split lines before changing the split")
+    if old_lines and db.query(BankTransaction.id).filter(
+        BankTransaction.matched_transaction_id.in_([line.id for line in old_lines])
+    ).first():
+        raise HTTPException(409, "Bank lines must match the parent transaction, not a split line")
+    if db.query(StudentPayment.id).filter(StudentPayment.transaction_id == tx.id).first():
+        raise HTTPException(409, "Unlink the student payment before splitting this transaction")
+    if any(not line.category.strip() or not line.description.strip() for line in data.lines):
+        raise HTTPException(400, "Every split line needs a category and description")
+    if any(abs(line.amount * 100 - round(line.amount * 100)) > 1e-6 for line in data.lines):
+        raise HTTPException(400, "Split amounts must use whole cents")
+    total_cents = sum(round(line.amount * 100) for line in data.lines)
+    parent_cents = round(tx.amount * 100)
+    total = total_cents / 100
+    if total_cents != parent_cents:
+        raise HTTPException(400, f"Split lines total {total:.2f}; they must equal the transaction amount {tx.amount:.2f}")
+
+    for old in old_lines:
+        old_values = {"type": old.type, "amount": old.amount, "category": old.category, "description": old.description}
+        _log(db, old.id, "delete", old=old_values)
+        db.delete(old)
+    db.flush()
+
+    created = []
+    for line in data.lines:
+        child = Transaction(
+            split_parent_id=tx.id, type=tx.type, amount=line.amount,
+            currency=tx.currency, category=line.category.strip(),
+            description=line.description.strip(), date=tx.date,
+            vendor=(line.vendor or tx.vendor), bank=tx.bank,
+            bank_account_id=tx.bank_account_id,
+        )
+        db.add(child)
+        db.flush()
+        _log(db, child.id, "create", new={"split_parent_id": tx.id, "type": child.type,
+             "amount": child.amount, "category": child.category, "description": child.description})
+        created.append(child)
+    if linked_payroll:
+        salary_child = next(child for child in created if child.category.casefold() == "salary and wages".casefold())
+        linked_payroll[0].transaction_id = salary_child.id
+    tx.updated_at = datetime.utcnow()
+    _log(db, tx.id, "split", old={"split_count": len(old_lines)}, new={"split_count": len(created)})
+    db.commit()
+    db.refresh(tx)
+    return tx
+
+
+@router.delete("/{tx_id}/splits", response_model=TransactionOut)
+def remove_transaction_splits(tx_id: int, db: Session = Depends(get_db)):
+    tx = db.get(Transaction, tx_id)
+    if not tx:
+        raise HTTPException(404, "Transaction not found")
+    settings = db.query(AppSettings).first()
+    if settings is not None and not settings.transaction_splits_enabled:
+        raise HTTPException(409, "Transaction splitting is disabled in Settings")
+    lines = db.query(Transaction).filter(Transaction.split_parent_id == tx.id).all()
+    if not lines:
+        return tx
+    if _has_loan_or_stock_link(db, [line.id for line in lines]):
+        raise HTTPException(409, _LINKED_MESSAGE)
+    if db.query(StudentPayment.id).filter(StudentPayment.transaction_id.in_([line.id for line in lines])).first():
+        raise HTTPException(409, "Unlink student payments from the split lines before removing the split")
+    if db.query(BankTransaction.id).filter(BankTransaction.matched_transaction_id.in_([line.id for line in lines])).first():
+        raise HTTPException(409, "Bank lines must match the parent transaction, not a split line")
+    if db.query(PayrollEntry.id).filter(PayrollEntry.transaction_id.in_([line.id for line in lines])).first():
+        raise HTTPException(409, "Unlink or reset payroll entries linked to split lines before removing the split")
+    for line in lines:
+        _log(db, line.id, "delete", old={"split_parent_id": tx.id, "amount": line.amount, "category": line.category})
+        db.delete(line)
+    tx.updated_at = datetime.utcnow()
+    _log(db, tx.id, "unsplit", old={"split_count": len(lines)}, new={"split_count": 0})
+    db.commit()
+    db.refresh(tx)
+    return tx
+
+
 @router.put("/{tx_id}", response_model=TransactionOut)
 def update_transaction(tx_id: int, data: TransactionUpdate, db: Session = Depends(get_db)):
     tx = db.get(Transaction, tx_id)
     if not tx:
         raise HTTPException(404, "Transaction not found")
+    if tx.split_parent_id is not None:
+        raise HTTPException(409, "Edit this line through its parent transaction split")
 
     old = {c.name: getattr(tx, c.name) for c in Transaction.__table__.columns}
     updates = data.model_dump(exclude_none=True)
+    has_splits = bool(tx.split_lines)
+    if has_splits and ("amount" in updates or "type" in updates):
+        raise HTTPException(409, "Change split amounts using the Split transaction action")
     # Parse date string to date object (TransactionUpdate.date is Optional[str])
     if "date" in updates:
         try:
@@ -540,6 +676,9 @@ def update_transaction(tx_id: int, data: TransactionUpdate, db: Session = Depend
             raise HTTPException(400, "Invalid date format, expected YYYY-MM-DD")
     for k, v in updates.items():
         setattr(tx, k, v)
+        if has_splits and k in {"date", "currency", "bank"}:
+            for child in tx.split_lines:
+                setattr(child, k, v)
     tx.updated_at = datetime.utcnow()
 
     _log(db, tx_id, "update", old={k: str(v) for k, v in old.items()}, new={k: str(v) for k, v in updates.items()})
@@ -551,32 +690,39 @@ def update_transaction(tx_id: int, data: TransactionUpdate, db: Session = Depend
 @router.patch("/batch-category")
 def batch_update_category(data: _BatchCategoryUpdate, db: Session = Depends(get_db)):
     """Set the same category on multiple transactions at once."""
+    selected_rows = [db.get(Transaction, tx_id) for tx_id in data.ids]
+    selected_rows = [tx for tx in selected_rows if tx]
+    if any(tx.split_lines for tx in selected_rows):
+        raise HTTPException(409, "Change split categories in the Split transaction editor so the allocation stays intact")
     updated = 0
-    for tx_id in data.ids:
-        tx = db.get(Transaction, tx_id)
-        if not tx:
-            continue
-        old_cat = tx.category
-        tx.category = data.category
-        tx.updated_at = datetime.utcnow()
-        _log(db, tx_id, "update",
-             old={"category": old_cat},
-             new={"category": data.category})
+    for tx in selected_rows:
+        targets = tx.split_lines or [tx]
+        for target in targets:
+            old_cat = target.category
+            target.category = data.category
+            target.updated_at = datetime.utcnow()
+            _log(db, target.id, "update", old={"category": old_cat}, new={"category": data.category})
         updated += 1
     db.commit()
     return {"updated": updated}
 
 
-def remove_transaction(db: Session, tx: Transaction) -> None:
+def remove_transaction(db: Session, tx: Transaction, _from_split_parent: bool = False) -> None:
     """Deletes a transaction and everything that points at it, with an audit
     entry. Does not commit."""
+    if tx.split_parent_id is not None and not _from_split_parent:
+        raise HTTPException(409, "Delete or change this line through its parent transaction")
     tx_id = tx.id
+    if db.query(PayrollEntry.id).filter(PayrollEntry.transaction_id == tx_id).first():
+        raise HTTPException(409, "Unlink or reset the payroll entry before deleting its linked transaction")
     old = {c.name: str(getattr(tx, c.name)) for c in Transaction.__table__.columns}
     _log(db, tx_id, "delete", old=old)
 
     # Clear reconciliation links so bank transactions don't keep a dangling reference
     from models import BankTransaction, RejectedMatch, StudentPayment
     from utils.audit import AuditLogger, student_payment_values
+    for child in db.query(Transaction).filter(Transaction.split_parent_id == tx_id).all():
+        remove_transaction(db, child, _from_split_parent=True)
     db.query(BankTransaction).filter(
         BankTransaction.matched_transaction_id == tx_id
     ).update(

@@ -87,7 +87,9 @@ graphify-out/
 strix_runs/
 .vercel
 docs/mcp-server-plan.md
+docs/home-server-log-collector-plan.md
 AGENTS.md
+/docs
 
 # Server logs
 *.log

@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Plus, Trash2, Pencil, Building2, Tag, ChevronDown, X,
-  Receipt, SlidersHorizontal, ChevronLeft, ChevronRight, Search,
+  Receipt, SlidersHorizontal, ChevronLeft, ChevronRight, Search, Split,
 } from 'lucide-react';
-import { getTransactions, getSummary, getTransactionYears, createTransaction, updateTransaction, deleteTransaction, batchUpdateCategory, getTerms } from '../api/client';
+import { getTransactions, getSummary, getTransactionYears, createTransaction, updateTransaction, deleteTransaction, batchUpdateCategory, getTerms, getAppSettings } from '../api/client';
 import type { Transaction, TransactionCreate, TransactionSummary, Term } from '../api/types';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../api/types';
 import { Button } from '../components/ui/button';
 import { TypeBadge, CategoryBadge } from '../components/CategoryBadge';
 import { TransactionForm } from '../components/TransactionForm';
+import { TransactionSplitDialog } from '../components/TransactionSplitDialog';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { TermSelect } from '../components/TermSelect';
 import {
@@ -24,10 +25,12 @@ import { Input } from '../components/ui/input';
 import { Badge } from '../components/ui/badge';
 
 export function Transactions() {
+  const [splitFeatureEnabled, setSplitFeatureEnabled] = useState(false);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<Transaction | null>(null);
+  const [splitTarget, setSplitTarget] = useState<Transaction | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [filterType, setFilterType] = useState('all');
@@ -53,6 +56,12 @@ export function Transactions() {
   const filterDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const PAGE_SIZE = 100;
   const [yearOptions, setYearOptions] = useState<string[]>([String(new Date().getFullYear())]);
+
+  useEffect(() => {
+    getAppSettings()
+      .then((settings) => setSplitFeatureEnabled(settings.transaction_splits_enabled))
+      .catch(() => setSplitFeatureEnabled(false));
+  }, []);
 
   useEffect(() => {
     getTransactionYears().then((years) => {
@@ -320,7 +329,9 @@ export function Transactions() {
   const confirmDescription =
     confirmTarget === 'batch'
       ? `This will permanently delete ${selected.size} transaction${selected.size > 1 ? 's' : ''}. This action cannot be undone.`
-      : 'This will permanently delete the transaction. This action cannot be undone.';
+      : transactions.find((tx) => tx.id === confirmId)?.split_lines?.length
+        ? `This will permanently delete the transaction and all ${transactions.find((tx) => tx.id === confirmId)?.split_lines?.length} split lines. Any linked student payments will be unlinked. This action cannot be undone.`
+        : 'This will permanently delete the transaction. This action cannot be undone.';
 
   return (
     <div className="space-y-6">
@@ -334,6 +345,13 @@ export function Transactions() {
         onConfirm={handleConfirmed}
         onCancel={() => setConfirmOpen(false)}
       />
+      {splitTarget && (
+        <TransactionSplitDialog
+          transaction={splitTarget}
+          onClose={() => setSplitTarget(null)}
+          onSaved={() => { setSplitTarget(null); load(undefined, true); }}
+        />
+      )}
 
       {/* ── Header ─────────────────────────────────────────────────────────── */}
       <div className="flex items-end justify-between gap-3 flex-wrap">
@@ -341,6 +359,9 @@ export function Transactions() {
           <h1 className="text-2xl font-bold tracking-tight">Transactions</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
             {loading ? 'Loading…' : `${total.toLocaleString()} transaction${total !== 1 ? 's' : ''}${hasFilters ? ' · filtered' : ''}`}
+          </p>
+          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+            Split one bank payment across categories, such as salary and bank charges. Its split lines appear in accounting reports while reconciliation keeps the original bank amount.
           </p>
         </div>
         <Dialog open={dialogOpen} onOpenChange={(open) => { setDialogOpen(open); if (!open) setSaveError(null); }}>
@@ -645,7 +666,7 @@ export function Transactions() {
                   <th className="text-left px-4 py-3 font-semibold text-xs uppercase tracking-wide text-muted-foreground">Vendor</th>
                   <th className="text-left px-4 py-3 font-semibold text-xs uppercase tracking-wide text-muted-foreground">Bank</th>
                   <th className="text-right px-4 py-3 font-semibold text-xs uppercase tracking-wide text-muted-foreground">Amount</th>
-                  <th className="px-4 py-3 w-20"><span className="sr-only">Actions</span></th>
+                  <th className="px-4 py-3"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -667,8 +688,11 @@ export function Transactions() {
                     <td className="px-4 py-3"><TypeBadge type={tx.type} /></td>
                     <td className="px-4 py-3 font-medium max-w-md">
                       <span className="line-clamp-2">{tx.description}</span>
+                      {!!tx.split_lines?.length && <div className="mt-1 space-y-0.5 text-xs font-normal text-muted-foreground">
+                        {tx.split_lines.map((line) => <p key={line.id}>{line.category} · {line.description} · {formatCurrency(line.amount, line.currency)}</p>)}
+                      </div>}
                     </td>
-                    <td className="px-4 py-3"><CategoryBadge category={tx.category} type={tx.type} /></td>
+                    <td className="px-4 py-3">{tx.split_lines?.length ? <Badge variant="secondary">{tx.split_lines.length} split lines</Badge> : <CategoryBadge category={tx.category} type={tx.type} />}</td>
                     <td className="px-4 py-3 text-muted-foreground">{tx.vendor || '—'}</td>
                     <td className="px-4 py-3">
                       {tx.bank ? (
@@ -684,8 +708,12 @@ export function Transactions() {
                       {tx.type === 'income' ? '+' : tx.type === 'expense' ? '-' : ''}{formatCurrency(tx.amount, tx.currency ?? 'NGN')}
                     </td>
                     <td className="px-4 py-3">
-                      <div className="flex items-center gap-0.5 justify-end opacity-60 group-hover:opacity-100 transition-opacity">
-                        <Button variant="ghost" size="icon" onClick={() => openEdit(tx)} className="h-8 w-8" aria-label="Edit">
+                      <div className="flex items-center gap-1 justify-end">
+                        {splitFeatureEnabled && tx.type !== 'transfer' && <Button variant={tx.split_lines?.length ? 'secondary' : 'outline'} size="sm" onClick={() => setSplitTarget(tx)} className="h-8 px-2.5" aria-label={tx.split_lines?.length ? 'Edit split' : 'Split transaction'}>
+                          <Split className="h-3.5 w-3.5" />
+                          {tx.split_lines?.length ? 'Edit split' : 'Split'}
+                        </Button>}
+                        <Button variant="ghost" size="icon" onClick={() => openEdit(tx)} disabled={!!tx.split_lines?.length} className="h-8 w-8" aria-label="Edit" title={tx.split_lines?.length ? 'Edit the split lines to change allocation categories' : 'Edit transaction'}>
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
                         <Button variant="ghost" size="icon" onClick={() => askDelete(tx.id)} className="h-8 w-8" aria-label="Delete">

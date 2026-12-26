@@ -1,6 +1,6 @@
 """Tests for GET/POST/PUT/DELETE /roles and GET /roles/permissions —
 gated by the user_management permission."""
-from models import AuditLog, Permission, Role, User
+from models import AuditLog, Permission, Role, SchoolMembership, User
 from utils.auth import hash_password
 
 
@@ -24,6 +24,9 @@ def _create_user(db_session, email: str, role: Role | None = None, user_id: int 
     if role is not None:
         user.role = role
     db_session.add(user)
+    db_session.commit()
+    staff_role = role or db_session.query(Role).filter_by(name="Staff").one()
+    db_session.add(SchoolMembership(school_id=1, user_id=user.id, role_id=staff_role.id))
     db_session.commit()
     return user
 
@@ -100,7 +103,7 @@ def test_admin_can_update_a_role(admin_client, db_session):
 
 
 def test_cannot_delete_a_system_role(admin_client, db_session):
-    role = _create_role(db_session, "Admin", ["user_management"], is_system=True)
+    role = db_session.query(Role).filter_by(name="Admin").one()
 
     resp = admin_client.delete(f"/roles/{role.id}")
     assert resp.status_code == 400
@@ -127,10 +130,10 @@ def test_cannot_update_a_role_to_strand_user_management(admin_client, db_session
     # Only one role holds user_management, and a real user (not the acting
     # fake admin, id=1) depends on it — removing the permission must be
     # blocked, since nobody would be left who could reach this page.
-    role = _create_role(db_session, "Admin", ["user_management"], is_system=False)
+    role = _create_role(db_session, "Admin Backup", ["user_management"], is_system=False)
     _create_user(db_session, "only-admin@example.com", role=role, user_id=2)
 
-    resp = admin_client.put(f"/roles/{role.id}", json={"name": "Admin", "permission_keys": ["staff"]})
+    resp = admin_client.put(f"/roles/{role.id}", json={"name": "Admin Backup", "permission_keys": ["staff"]})
     assert resp.status_code == 400
     assert "User Management" in resp.json()["detail"]
 

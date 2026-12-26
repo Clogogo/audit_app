@@ -1,5 +1,5 @@
 """Tests for GET/PATCH /users — gated by the user_management permission."""
-from models import AuditLog, Permission, Role, User
+from models import AuditLog, Permission, Role, SchoolMembership, User
 from utils.auth import hash_password
 
 
@@ -23,6 +23,9 @@ def _create_user(db_session, email: str, role: Role | None = None, is_active: bo
     if role is not None:
         user.role = role
     db_session.add(user)
+    db_session.commit()
+    staff_role = role or db_session.query(Role).filter_by(name="Staff").one()
+    db_session.add(SchoolMembership(school_id=1, user_id=user.id, role_id=staff_role.id))
     db_session.commit()
     return user
 
@@ -52,7 +55,7 @@ def test_admin_can_list_users(admin_client, db_session):
     assert with_role["role"]["permissions"] == ["staff"]
 
     without_role = next(u for u in resp.json() if u["email"] == "b@example.com")
-    assert without_role["role"] is None
+    assert without_role["role"]["name"] == "Staff"
 
 
 def test_admin_can_deactivate_another_user(admin_client, db_session):
@@ -81,7 +84,7 @@ def test_admin_can_change_another_users_role(admin_client, db_session):
 def test_admin_cannot_deactivate_or_demote_self(admin_client, db_session):
     # admin_client's fake identity is id=1 — a real row is needed since the
     # endpoint looks the target up fresh from the DB.
-    admin_role = _create_role(db_session, "Admin", ["user_management"], is_system=True)
+    admin_role = db_session.query(Role).filter_by(name="Admin").one()
     _create_user(db_session, "admin@example.com", role=admin_role, user_id=1)
     other_role = _create_role(db_session, "Front Desk", ["staff"])
 
@@ -97,7 +100,7 @@ def test_admin_cannot_demote_the_last_remaining_admin(admin_client, db_session):
     # distinct from the acting identity id=1, which has no persisted row
     # here) — demoting it must be blocked by the last-holder guard, not the
     # (inapplicable) self-guard.
-    admin_role = _create_role(db_session, "Admin", ["user_management"], is_system=True)
+    admin_role = _create_role(db_session, "Only Admin", ["user_management"])
     only_admin = _create_user(db_session, "only-admin@example.com", role=admin_role, user_id=2)
     other_role = _create_role(db_session, "Front Desk", ["staff"])
 
@@ -110,7 +113,7 @@ def test_cannot_deactivate_the_last_remaining_user_management_holder(admin_clien
     # Distinct from the last-admin role-change guard: deactivating (not
     # demoting) the last other holder must be blocked too, or the system
     # ends up with nobody who can reach User/Role Management.
-    admin_role = _create_role(db_session, "Admin", ["user_management"], is_system=True)
+    admin_role = _create_role(db_session, "Only Admin", ["user_management"])
     only_admin = _create_user(db_session, "only-admin@example.com", role=admin_role, user_id=2)
 
     resp = admin_client.patch(f"/users/{only_admin.id}", json={"is_active": False})
@@ -123,7 +126,7 @@ def test_an_inactive_holder_does_not_count_as_an_other_holder(admin_client, db_s
     # role shouldn't count toward "someone else still has this access" —
     # otherwise the last real holder could be demoted while believing a
     # dead account was a valid backup.
-    admin_role = _create_role(db_session, "Admin", ["user_management"], is_system=True)
+    admin_role = _create_role(db_session, "Only Admin", ["user_management"])
     _create_user(db_session, "inactive-admin@example.com", role=admin_role, is_active=False, user_id=2)
     only_active_admin = _create_user(db_session, "active-admin@example.com", role=admin_role, user_id=3)
     other_role = _create_role(db_session, "Front Desk", ["staff"])
@@ -152,7 +155,7 @@ def test_explicit_null_in_patch_body_does_not_500_or_change_anything(admin_clien
     resp = admin_client.patch(f"/users/{target.id}", json={"is_active": None, "role_id": None})
     assert resp.status_code == 200, resp.text
     assert resp.json()["is_active"] is True
-    assert resp.json()["role"] is None
+    assert resp.json()["role"]["name"] == "Staff"
 
     logs = db_session.query(AuditLog).filter(AuditLog.entity_type == "user", AuditLog.entity_id == target.id).all()
     assert logs == []

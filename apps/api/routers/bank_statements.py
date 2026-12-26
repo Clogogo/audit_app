@@ -142,6 +142,7 @@ def _find_duplicate_transaction(
         ref_match = (
             db.query(Transaction)
             .filter(
+                Transaction.split_parent_id.is_(None),
                 Transaction.description.contains(reference),
                 Transaction.id.notin_(excluded) if excluded else True,
             )
@@ -154,6 +155,7 @@ def _find_duplicate_transaction(
     candidates = (
         db.query(Transaction)
         .filter(
+            Transaction.split_parent_id.is_(None),
             Transaction.date == item.date,
             func.abs(Transaction.amount - item.amount) <= 0.01,
             Transaction.id.notin_(excluded) if excluded else True,
@@ -520,6 +522,7 @@ def validate_bank_statement(stmt_id: int, db: Session = Depends(get_db)):
         candidates = (
             db.query(Transaction)
             .filter(
+                Transaction.split_parent_id.is_(None),
                 Transaction.date == tx.date,
                 func.abs(Transaction.amount - tx.amount) <= 0.01,
             )

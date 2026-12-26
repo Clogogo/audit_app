@@ -6,10 +6,10 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import SystemLog
 from schemas import SystemLogOut
-from utils.auth import require_permission
+from utils.auth import require_platform_admin
 
 router = APIRouter(
-    prefix="/system-log", tags=["system-log"], dependencies=[Depends(require_permission("user_management"))]
+    prefix="/system-log", tags=["system-log"], dependencies=[Depends(require_platform_admin)]
 )
 
 

@@ -18,6 +18,7 @@ from models import Transaction, Asset, StaffLoan
 from routers.assets import calc_accumulated, calc_period_dep
 from routers.staff_loans import _outstanding as _staff_loan_outstanding
 from utils.account_suggestions import NON_TRADING
+from utils.transaction_splits import effective_transaction_filter
 
 router = APIRouter(prefix="/financial-statements", tags=["financial-statements"], dependencies=[Depends(require_permission("tax"))])
 
@@ -303,7 +304,7 @@ def _run_computation(db: Session, start_date: str, end_date: str, company: str) 
     # ── Lean transaction query — fetch only needed columns ────────────────────
     rows = db.execute(
         select(Transaction.type, Transaction.amount, Transaction.category)
-        .where(Transaction.type.in_(["income", "expense"]))
+        .where(effective_transaction_filter(), Transaction.type.in_(["income", "expense"]))
         .where(Transaction.date >= sd)
         .where(Transaction.date <= ed)
     ).all()
@@ -735,7 +736,7 @@ def _run_computation(db: Session, start_date: str, end_date: str, company: str) 
 
     prior_rows = db.execute(
         select(Transaction.type, Transaction.amount, Transaction.category)
-        .where(Transaction.type.in_(["income", "expense"]))
+        .where(effective_transaction_filter(), Transaction.type.in_(["income", "expense"]))
         .where(Transaction.date >= prior_sd)
         .where(Transaction.date <= prior_ed)
     ).all()
@@ -817,7 +818,7 @@ def get_computed_statements(
     from routers.school_profile import get_branding
     profile_name, _ = get_branding(db)
     co = company or profile_name or "School Financial Statements"
-    cache_key = f"{start_date}:{end_date}:{co}"
+    cache_key = f"{db.info.get('school_id')}:{start_date}:{end_date}:{co}"
     if cached := _cache_get(cache_key):
         return JSONResponse(content=cached, headers={"Cache-Control": "max-age=10, stale-while-revalidate=20"})
     result = _run_computation(db, start_date, end_date, co)

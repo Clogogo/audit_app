@@ -10,6 +10,7 @@ class UserRegister(BaseModel):
     email: EmailStr
     password: str
     full_name: Optional[str] = Field(default=None, max_length=100)
+    school_name: str = Field(min_length=2, max_length=200)
 
 
 class UserLogin(BaseModel):
@@ -20,6 +21,15 @@ class UserLogin(BaseModel):
 
 class ForgotPasswordRequest(BaseModel):
     """Schema for requesting a password-reset email."""
+    email: EmailStr
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str
+    password: str
+
+
+class ResendVerificationRequest(BaseModel):
     email: EmailStr
 
 
@@ -40,6 +50,7 @@ class Token(BaseModel):
     """Schema for JWT token response."""
     access_token: str
     token_type: str = "bearer"
+    school_id: Optional[int] = None
 
 
 class RoleOut(BaseModel):
@@ -84,6 +95,7 @@ class UserOut(BaseModel):
     email: str
     full_name: Optional[str]
     is_active: bool
+    is_platform_admin: bool = False
     role: Optional[RoleOut]
     created_at: datetime
 
@@ -130,6 +142,20 @@ class TransactionUpdate(BaseModel):
     bank: Optional[str] = None
 
 
+class TransactionSplitOut(BaseModel):
+    id: int
+    type: str
+    amount: float
+    currency: str
+    category: str
+    description: str
+    date: date
+    vendor: Optional[str] = None
+    split_parent_id: Optional[int] = None
+
+    model_config = {"from_attributes": True}
+
+
 class TransactionOut(BaseModel):
     id: int
     type: str
@@ -150,8 +176,21 @@ class TransactionOut(BaseModel):
     duplicate_reviewed: bool = False
     duplicate_confidence: Optional[float] = None
     student_name: Optional[str] = None  # filled in by the Duplicates queue only
+    split_parent_id: Optional[int] = None
+    split_lines: list["TransactionSplitOut"] = []
 
     model_config = {"from_attributes": True}
+
+
+class TransactionSplitIn(BaseModel):
+    amount: float = Field(gt=0, allow_inf_nan=False)
+    category: str = Field(min_length=1, max_length=100)
+    description: str = Field(min_length=1, max_length=500)
+    vendor: Optional[str] = None
+
+
+class TransactionSplitRequest(BaseModel):
+    lines: list[TransactionSplitIn] = Field(min_length=2)
 
 
 class TransactionPage(BaseModel):
@@ -471,3 +510,12 @@ class SchoolProfileOut(BaseModel):
     country: str = "Nigeria"
     logo: Optional[str] = None
     updated_at: Optional[datetime] = None
+
+
+class AppSettingsOut(BaseModel):
+    transaction_splits_enabled: bool = True
+    updated_at: Optional[datetime] = None
+
+
+class AppSettingsUpdate(BaseModel):
+    transaction_splits_enabled: bool

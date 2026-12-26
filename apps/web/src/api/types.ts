@@ -24,6 +24,7 @@ export interface User {
   email: string;
   full_name?: string;
   is_active: boolean;
+  is_platform_admin?: boolean;
   role: Role | null;
   created_at: string;
 }
@@ -60,6 +61,27 @@ export interface Transaction {
   duplicate_reviewed?: boolean;
   duplicate_confidence?: number;
   student_name?: string | null; // Duplicates queue only
+  split_parent_id?: number | null;
+  split_lines?: TransactionSplitLine[];
+}
+
+export interface TransactionSplitLine {
+  id: number;
+  type: TransactionType;
+  amount: number;
+  currency: string;
+  category: string;
+  description: string;
+  date: string;
+  vendor?: string | null;
+  split_parent_id?: number | null;
+}
+
+export interface TransactionSplitIn {
+  amount: number;
+  category: string;
+  description: string;
+  vendor?: string;
 }
 
 export interface TransactionCreate {
@@ -388,6 +410,25 @@ export interface StudentPayment {
   match_method: string;
   payment_type: PaymentType;
   created_at: string;
+}
+
+export interface StudentStatementLine {
+  id: string;
+  date: string;
+  term: string;
+  description: string;
+  reference: string | null;
+  debit: number;
+  credit: number;
+  match_method: string | null;
+  bank_confirmed: boolean;
+  allocation: string | null;
+}
+
+export interface StudentStatement {
+  student_id: number;
+  student_name: string;
+  lines: StudentStatementLine[];
 }
 
 export interface RecordPaymentIn {
@@ -1309,6 +1350,11 @@ export interface SchoolProfileIn {
   website?: string | null;
   address?: string | null;
   country: string;
+}
+
+export interface AppSettings {
+  transaction_splits_enabled: boolean;
+  updated_at?: string | null;
 }
 
 // ── Teacher/Staff Bonuses ────────────────────────────────────────────────────

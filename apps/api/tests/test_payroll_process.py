@@ -48,6 +48,35 @@ def test_fallback_matches_different_first_name_when_category_and_amount_agree(cl
     assert "bonus_excess" not in entry
 
 
+def test_payroll_links_the_salary_split_and_ignores_the_bank_charge_split(client, db_session):
+    staff = _create_staff(db_session, "Ada Obi", monthly_gross=50000.0)
+    parent = _create_salary_transaction(db_session, "ADA OBI", amount=50018.6, day="2026-01-30")
+    salary = Transaction(
+        split_parent_id=parent.id, type="expense", amount=50000.0, currency="NGN",
+        category="Salary and Wages", description="January salary to Ada Obi",
+        date=parent.date, vendor="ADA OBI",
+    )
+    bank_charge = Transaction(
+        split_parent_id=parent.id, type="expense", amount=18.6, currency="NGN",
+        category="Bank Charges", description="Bank transfer charge",
+        date=parent.date, vendor=parent.vendor,
+    )
+    db_session.add_all([salary, bank_charge])
+    db_session.commit()
+
+    resp = client.post("/payroll/process", json={
+        "year": 2026, "month": 1,
+        "lines": [{"staff_id": staff.id, "gross_salary": 50000.0}],
+    })
+
+    assert resp.status_code == 200, resp.text
+    entry = resp.json()[0]
+    assert entry["transaction_id"] == salary.id
+    assert entry["paid_amount"] == 50000.0
+    assert entry["transaction_id"] != parent.id
+    assert bank_charge.category == "Bank Charges"
+
+
 def test_fallback_accepts_amount_above_net_pay_and_leaves_the_difference_for_manual_adjustment(client, db_session):
     staff = _create_staff(db_session, "Mrs Daniel Eze", monthly_gross=63000.0)
     tx = _create_salary_transaction(db_session, "CHIOMA UGOCHI EZE", amount=63000.0, day="2026-01-30")

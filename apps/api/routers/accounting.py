@@ -17,6 +17,7 @@ from utils.accounting import CASH_CODE, Account, Entry, ledger, profit_and_loss,
 from routers.bank_statements import _is_intra_account_transfer, _transfer_is_income
 from utils.auth import require_permission
 from utils.chart_import import ChartImportError, import_chart, parse_chart_csv
+from utils.transaction_splits import effective_transaction_filter
 
 router = APIRouter(prefix="/accounting", tags=["accounting"], dependencies=[Depends(require_permission("tax"))])
 
@@ -38,7 +39,7 @@ def _mapping(db: Session) -> dict[tuple[str, str], str]:
 
 
 def _entries(db: Session, end: date) -> list[Entry]:
-    rows = db.query(Transaction).filter(Transaction.type.in_(["income", "expense", "transfer"]), Transaction.date <= end).all()
+    rows = db.query(Transaction).filter(effective_transaction_filter(), Transaction.type.in_(["income", "expense", "transfer"]), Transaction.date <= end).all()
     entries = []
     for t in rows:
         kind = t.type

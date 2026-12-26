@@ -12,11 +12,12 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from database import get_db
-from models import Transaction, AuditLog, BankTransaction, Enrollment, Student, StudentPayment
+from models import Transaction, AuditLog, BankTransaction, Enrollment, Student, StudentPayment, PayrollEntry
 from schemas import TransactionOut
 from utils.audit import AuditLogger, student_payment_values
 from utils.bank_match import hand_over_account
 from utils.hand_recorded import bank_confirmed_ids
+from models import AdvancePayment, SchoolLoan, SchoolLoanPayment, StaffLoanPayment, StockMovement
 
 router = APIRouter(prefix="/duplicates", tags=["duplicates"], dependencies=[Depends(require_permission("transactions"))])
 
@@ -202,6 +203,7 @@ def detect_duplicates_for_transaction(db: Session, tx: Transaction) -> list[tupl
     candidates = (
         db.query(Transaction)
         .filter(
+            Transaction.split_parent_id.is_(None),
             Transaction.id != tx.id,
             Transaction.date == tx.date,
         )
@@ -279,7 +281,7 @@ def scan_all_duplicates(db: Session = Depends(get_db)):
     """
     transactions = (
         db.query(Transaction)
-        .filter(Transaction.duplicate_reviewed == False)
+        .filter(Transaction.split_parent_id.is_(None), Transaction.duplicate_reviewed == False)
         .order_by(Transaction.date.desc())
         .all()
     )
@@ -327,9 +329,23 @@ def _student_names(db: Session, tx_ids: list[int]) -> dict[int, str]:
     )
 
 
+def _move_money_links(db: Session, gone: Transaction, kept: Transaction) -> None:
+    """Loan, advance and stock records follow the survivor. Two of the same kind on one
+    payment would count it twice, so that case is left for the user to sort out."""
+    for model in (SchoolLoan, SchoolLoanPayment, StaffLoanPayment, AdvancePayment, StockMovement):
+        rows = db.query(model).filter(model.transaction_id == gone.id).all()
+        if rows and db.query(model.id).filter(model.transaction_id == kept.id).first():
+            raise HTTPException(409, "Both copies are linked to a loan, advance or stock record. Unlink one first.")
+        for row in rows:
+            row.transaction_id = kept.id
+            AuditLogger.log_update(db, model.__tablename__, row.id,
+                                   {"transaction_id": gone.id}, {"transaction_id": kept.id})
+
+
 def _hand_over_links(db: Session, gone: Transaction, kept: Transaction) -> None:
     """Before a duplicate is deleted, its bank lines, bank account and student
     payment move to the transaction that stays."""
+    _move_money_links(db, gone, kept)
     hand_over_account(db, gone, kept)
     for line in db.query(BankTransaction).filter(BankTransaction.matched_transaction_id == gone.id):
         line.matched_transaction_id = kept.id
@@ -343,6 +359,11 @@ def _hand_over_links(db: Session, gone: Transaction, kept: Transaction) -> None:
         if payment.match_method == "manual":  # the money is the bank's now: undo only unlinks
             payment.match_method = "linked"
         AuditLogger.log_update(db, "student_payment", payment.id, old, student_payment_values(payment))
+    if not db.query(PayrollEntry.id).filter(PayrollEntry.transaction_id == kept.id).first():
+        for entry in db.query(PayrollEntry).filter(PayrollEntry.transaction_id == gone.id):
+            entry.transaction_id = kept.id
+            AuditLogger.log_update(db, "payroll_entry", entry.id,
+                                   {"transaction_id": gone.id}, {"transaction_id": kept.id})
     db.flush()
 
 
@@ -386,6 +407,9 @@ def keep_transaction(tx_id: int, duplicate_id: Optional[int] = None, db: Session
     confirmed = {r[0] for r in bank_confirmed_ids(db)}
     if gone and gone.id in confirmed and keep.id not in confirmed:
         keep, gone = gone, keep
+
+    if gone and gone.split_lines:
+        raise HTTPException(409, "The copy to be removed is split. Remove its split first, so no lines are lost.")
 
     if gone:  # other flagged copies of the one being removed now compare against the survivor
         db.query(Transaction).filter(

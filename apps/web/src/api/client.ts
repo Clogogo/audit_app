@@ -2,6 +2,7 @@ import axios, { type AxiosResponse } from 'axios';
 import type {
   Discount, Family, FamilyIn, FamilyTerm,
   User,
+  AppSettings,
   UserAdminUpdate,
   Role,
   RoleIn,
@@ -50,6 +51,8 @@ import type {
   EnrollmentIn,
   EnrollmentForTerm,
   StudentPayment,
+  StudentStatement,
+  TransactionSplitIn,
   RecordPaymentIn,
   StaffLoan,
   StaffLoanIn,
@@ -90,6 +93,7 @@ import type {
   TeacherBonusIn,
   FinancialReport,
 } from './types';
+import { activeSchoolId } from '../lib/activeSchool';
 
 // In production VITE_API_URL points to the Render backend (e.g. https://financeaudit-api.onrender.com)
 // In development the Vite proxy rewrites /api → localhost:8000
@@ -107,6 +111,10 @@ api.interceptors.request.use((config) => {
   const token = localStorage.getItem('token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
+  }
+  if (!config.url?.startsWith('/schools/mine')) {
+    const schoolId = activeSchoolId();
+    if (schoolId) config.headers['X-School-ID'] = schoolId;
   }
   return config;
 });
@@ -148,6 +156,12 @@ export const createTransaction = (body: TransactionCreate) =>
 
 export const updateTransaction = (id: number, body: Partial<TransactionCreate>) =>
   api.put<Transaction>(`/transactions/${id}`, body).then(unwrap);
+
+export const replaceTransactionSplits = (id: number, lines: TransactionSplitIn[]) =>
+  api.put<Transaction>(`/transactions/${id}/splits`, { lines }).then(unwrap);
+
+export const removeTransactionSplits = (id: number) =>
+  api.delete<Transaction>(`/transactions/${id}/splits`).then(unwrap);
 
 export const deleteTransaction = (id: number) =>
   api.delete<{ ok: boolean }>(`/transactions/${id}`).then(unwrap);
@@ -456,10 +470,18 @@ export const deleteAsset = (id: number) =>
   api.delete<void>(`/assets/${id}`).then(unwrap);
 
 export const login = (email: string, password: string) =>
-  api.post<{ access_token: string; token_type: string }>('/auth/login', { email, password }).then(unwrap);
+  api.post<{ access_token: string; token_type: string; school_id: number | null }>(
+    '/auth/login', { email, password },
+  ).then(unwrap);
 
-export const register = (email: string, password: string, fullName?: string) =>
-  api.post<User>('/auth/register', { email, password, full_name: fullName }).then(unwrap);
+export const register = (email: string, password: string, schoolName: string, fullName?: string) =>
+  api.post<User>('/auth/register', { email, password, full_name: fullName, school_name: schoolName }).then(unwrap);
+
+export const verifyEmail = (token: string, password: string) =>
+  api.post<{ message: string }>('/auth/verify-email', { token, password }).then(unwrap);
+
+export const resendEmailVerification = (email: string) =>
+  api.post<{ message: string }>('/auth/resend-verification', { email }).then(unwrap);
 
 export const requestPasswordReset = (email: string) =>
   api.post<{ message: string }>('/auth/forgot-password', { email }).then(unwrap);
@@ -472,6 +494,18 @@ export const changePassword = (currentPassword: string, newPassword: string) =>
 
 export const getCurrentUser = () =>
   api.get('/auth/me').then(unwrap);
+
+export interface SchoolContext {
+  id: number;
+  name: string;
+  role: string;
+}
+
+export const getMySchools = () =>
+  api.get<SchoolContext[]>('/schools/mine').then(unwrap);
+
+export const createSchool = (name: string) =>
+  api.post<SchoolContext>('/schools', { name }).then(unwrap);
 
 // ── User Management (admin-only) ─────────────────────────────────────────────
 
@@ -570,6 +604,9 @@ export const createEnrollment = (studentId: number, body: EnrollmentIn) =>
 
 export const listEnrollmentsForTerm = (termId: number) =>
   api.get<EnrollmentForTerm[]>('/students/enrollments', { params: { term_id: termId } }).then(unwrap);
+
+export const getStudentStatement = (studentId: number) =>
+  api.get<StudentStatement>(`/students/${studentId}/statement`).then(unwrap);
 
 export const recordStudentPayment = (studentId: number, body: RecordPaymentIn, idempotencyKey: string) =>
   api.post<StudentPayment>(`/students/${studentId}/payments/record`, body, { headers: { 'Idempotency-Key': idempotencyKey } }).then(unwrap);
@@ -750,6 +787,12 @@ export const getSchoolProfile = () =>
 
 export const updateSchoolProfile = (body: SchoolProfileIn) =>
   api.put<SchoolProfile>('/school-profile', body).then(unwrap);
+
+export const getAppSettings = () =>
+  api.get<AppSettings>('/settings').then(unwrap);
+
+export const updateAppSettings = (body: Partial<AppSettings>) =>
+  api.patch<AppSettings>('/settings', body).then(unwrap);
 
 export const uploadSchoolLogo = (file: File) => {
   const formData = new FormData();

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from main import app, docs_settings
-from models import Transaction, User
+from models import Role, SchoolMembership, Transaction, User
 from routers import llm_bank_statements
 from utils.auth import hash_password
 from utils.csv_safe import csv_safe
@@ -57,7 +57,11 @@ def _login(client, email, password) -> dict:
 
 
 def test_changing_the_password_ends_other_sessions(anon_client, db_session):
-    db_session.add(User(email="s@example.com", hashed_password=hash_password("first-pass"), is_active=True))
+    user = User(email="s@example.com", hashed_password=hash_password("first-pass"), is_active=True, email_verified=True)
+    db_session.add(user)
+    db_session.commit()
+    staff_role = db_session.query(Role).filter_by(name="Staff").one()
+    db_session.add(SchoolMembership(school_id=1, user_id=user.id, role_id=staff_role.id))
     db_session.commit()
     stolen = _login(anon_client, "s@example.com", "first-pass")
     mine = _login(anon_client, "s@example.com", "first-pass")

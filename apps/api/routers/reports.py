@@ -19,6 +19,7 @@ from database import get_db
 from utils.csv_safe import csv_safe
 from models import Transaction, BankAccount
 from schemas import BankAccountReport, BankAccountReportSummary
+from utils.transaction_splits import effective_transaction_filter
 
 router = APIRouter(prefix="/reports", tags=["reports"], dependencies=[Depends(require_permission("banking"))])
 
@@ -47,12 +48,12 @@ except Exception:
 
 @router.get("/export")
 def export_report(
-    format: str = Query("csv", regex="^(csv|pdf)$"),
+    format: str = Query("csv", pattern="^(csv|pdf)$"),
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     db: Session = Depends(get_db),
 ):
-    q = db.query(Transaction)
+    q = db.query(Transaction).filter(effective_transaction_filter())
     if start_date:
         q = q.filter(Transaction.date >= start_date)
     if end_date:
@@ -129,7 +130,7 @@ def export_report(
 def export_audit_report(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
-    opinion: str = Query("unqualified", regex="^(unqualified|qualified)$"),
+    opinion: str = Query("unqualified", pattern="^(unqualified|qualified)$"),
     qualification_note: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
@@ -162,7 +163,7 @@ def export_audit_report(
 
     # ── data ─────────────────────────────────────────────────────────────────
     # Money moved between the school's own accounts is neither income nor expenditure
-    q = db.query(Transaction).filter(Transaction.type != "transfer", Transaction.category.notin_(list(NON_TRADING)))
+    q = db.query(Transaction).filter(effective_transaction_filter(), Transaction.type != "transfer", Transaction.category.notin_(list(NON_TRADING)))
     if start_date:
         q = q.filter(Transaction.date >= start_date)
     if end_date:
@@ -553,7 +554,7 @@ def get_bank_account_reports(
     for account in bank_accounts:
         # Build query for this account's transactions
         query = db.query(Transaction).filter(
-            Transaction.bank_account_id == account.id
+            effective_transaction_filter(), Transaction.bank_account_id == account.id
         )
 
         # Apply date filters if provided
@@ -622,7 +623,7 @@ def get_bank_account_report(
 
     # Build query
     query = db.query(Transaction).filter(
-        Transaction.bank_account_id == account_id
+        effective_transaction_filter(), Transaction.bank_account_id == account_id
     )
 
     # Apply date filters

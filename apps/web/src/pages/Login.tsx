@@ -7,6 +7,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { AuthLayout } from '../components/AuthLayout';
+import { resendEmailVerification } from '../api/client';
 
 export function Login() {
   const navigate = useNavigate();
@@ -16,10 +17,13 @@ export function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [showResend, setShowResend] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setShowResend(false);
 
     try {
       await login(email, password);
@@ -30,7 +34,13 @@ export function Login() {
       if (err.response?.status === 401) {
         notify.error('Incorrect email or password');
       } else if (err.response?.status === 403) {
-        notify.error('Your account isn’t active yet. Ask an administrator to enable it.');
+        const detail = String(err.response?.data?.detail ?? '');
+        setShowResend(detail.toLowerCase().includes('verify your email'));
+        notify.error(detail.toLowerCase().includes('verify your email')
+          || detail.toLowerCase().includes('administrator')
+          || detail.toLowerCase().includes('application-owner')
+          ? detail
+          : 'This account does not have access to an active school.');
       } else if (err.response?.data?.detail) {
         const detail = err.response.data.detail;
 
@@ -50,6 +60,18 @@ export function Login() {
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResend = async () => {
+    setResending(true);
+    try {
+      const result = await resendEmailVerification(email);
+      notify.success(result.message);
+    } catch {
+      notify.error('Could not send the verification email. Please try again later.');
+    } finally {
+      setResending(false);
     }
   };
 
@@ -107,6 +129,11 @@ export function Login() {
           )}
         </Button>
       </form>
+      {showResend && (
+        <Button type="button" variant="outline" className="mt-3 w-full" onClick={handleResend} disabled={resending || !email}>
+          {resending ? 'Sending link...' : 'Resend verification email'}
+        </Button>
+      )}
     </AuthLayout>
   );
 }

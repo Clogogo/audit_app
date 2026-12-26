@@ -69,6 +69,36 @@ def test_delete_transaction(client):
     assert all(item["id"] != tx["id"] for item in resp.json()["items"])
 
 
+def test_splitting_a_payroll_linked_parent_moves_payroll_to_the_salary_line(client, db_session):
+    from datetime import date
+    from models import PayrollEntry, Staff, Transaction
+
+    staff = Staff(full_name="Ada Obi", monthly_gross=50000.0, is_active=True)
+    db_session.add(staff)
+    parent = Transaction(
+        type="expense", amount=50018.6, currency="NGN", category="Salary and Wages",
+        description="January payment to Ada Obi", date=date(2026, 1, 30), vendor="ADA OBI",
+    )
+    db_session.add(parent)
+    db_session.flush()
+    entry = PayrollEntry(
+        staff_id=staff.id, period_year=2026, period_month=1,
+        gross_salary=50000.0, net_salary=50000.0, is_paid=True, transaction_id=parent.id,
+    )
+    db_session.add(entry)
+    db_session.commit()
+
+    resp = client.put(f"/transactions/{parent.id}/splits", json={"lines": [
+        {"amount": 50000.0, "category": "Salary and Wages", "description": "January salary to Ada Obi", "vendor": "ADA OBI"},
+        {"amount": 18.6, "category": "Bank Charges", "description": "Bank transfer charge"},
+    ]})
+
+    assert resp.status_code == 200, resp.text
+    salary_line = next(line for line in resp.json()["split_lines"] if line["category"] == "Salary and Wages")
+    db_session.refresh(entry)
+    assert entry.transaction_id == salary_line["id"]
+
+
 def test_summary_leaves_internal_transfers_out_of_income_and_expense_but_keeps_the_balance(client, db_session):
     from datetime import date
     from models import Transaction

@@ -5,19 +5,22 @@ User registration, login, and profile management
 import hashlib
 import logging
 import os
+import re
 import time
 import secrets
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status
 from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from database import get_db
-from models import PasswordResetToken, Permission, Role, User
+from database import get_db, seed_new_school
+from models import EmailVerificationToken, PasswordResetToken, Permission, Role, School, SchoolMembership, User
 from schemas import (
     UserRegister, UserLogin, Token, UserOut,
     ForgotPasswordRequest, ResetPasswordRequest, ChangePasswordRequest,
+    VerifyEmailRequest, ResendVerificationRequest,
 )
 from utils.auth import (
     hash_password,
@@ -25,27 +28,91 @@ from utils.auth import (
     authenticate_user,
     create_access_token,
     token_claims,
+    get_authenticated_user,
     get_current_user,
 )
 from utils.audit import AuditLogger
 from utils.email import (
-    send_admin_new_account_email, send_password_changed_email, send_password_reset_email, send_welcome_email,
+    send_admin_new_account_email, send_email_verification_email,
+    send_password_changed_email, send_password_reset_email,
 )
 from utils.rate_limit import limiter
+from utils.school_names import clean_school_name, normalize_school_name
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 logger = logging.getLogger(__name__)
 
 RESET_TOKEN_EXPIRE_MINUTES = 30
+EMAIL_VERIFICATION_EXPIRE_HOURS = 24
 
 
 def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _new_email_verification_token(db: Session, user_id: int, school_id: int, new_school_registration: bool) -> str:
+    """Replace outstanding verification links and return a fresh raw token."""
+    db.execute(
+        update(EmailVerificationToken)
+        .where(EmailVerificationToken.user_id == user_id, EmailVerificationToken.used.is_(False))
+        .values(used=True)
+    )
+    raw_token = secrets.token_urlsafe(32)
+    db.add(EmailVerificationToken(
+        user_id=user_id,
+        school_id=school_id,
+        token_hash=_hash_token(raw_token),
+        new_school_registration=new_school_registration,
+        expires_at=datetime.utcnow() + timedelta(hours=EMAIL_VERIFICATION_EXPIRE_HOURS),
+    ))
+    return raw_token
+
+
+def _send_email_verification(user: User, raw_token: str) -> None:
+    frontend_url = (os.getenv("FRONTEND_URL") or "http://localhost:4200").rstrip("/")
+    send_email_verification_email(user.email, f"{frontend_url}/verify-email?token={raw_token}")
+
+
+def _log_user_action_for_memberships(
+    db: Session,
+    user_id: int,
+    action: str,
+    *,
+    old_values: dict | None = None,
+    new_values: dict | None = None,
+) -> None:
+    """Write global account events to each school that has the account."""
+    had_scope = "school_id" in db.info
+    previous_scope = db.info.get("school_id")
+    db.info["school_id"] = None
+    school_ids = [
+        school_id for (school_id,) in db.query(SchoolMembership.school_id)
+        .filter(SchoolMembership.user_id == user_id)
+        .all()
+    ]
+    try:
+        for school_id in school_ids:
+            db.info["school_id"] = school_id
+            AuditLogger.log_action(
+                db, "user", user_id, action,
+                old_values=old_values, new_values=new_values,
+            )
+            db.flush()
+    finally:
+        if had_scope:
+            db.info["school_id"] = previous_scope
+        else:
+            db.info.pop("school_id", None)
+
+
 @router.post("/register", response_model=UserOut, status_code=201)
 @limiter.limit("5/minute")
-def register(request: Request, data: UserRegister, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+def register(
+    request: Request,
+    data: UserRegister,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     """
     Register a new user account.
 
@@ -75,60 +142,205 @@ def register(request: Request, data: UserRegister, background_tasks: BackgroundT
             detail="Email already registered",
         )
 
-    # Create new user
+    school_name = clean_school_name(data.school_name)
+    if len(school_name) < 2:
+        raise HTTPException(status_code=422, detail="School name must contain at least two characters")
+    normalized_school_name = normalize_school_name(school_name)
+
+    # Create new user and resolve or create the school in the same transaction.
     hashed_pw = hash_password(data.password)
     new_user = User(
         email=data.email,
         hashed_password=hashed_pw,
         full_name=data.full_name,
-        is_active=False,  # until an admin enables it in User Management
+        is_active=False,
+        email_verified=False,
     )
     db.add(new_user)
-    db.flush()  # assigns new_user.id without committing yet
+    try:
+        db.flush()  # assigns new_user.id without committing yet
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+    school = db.query(School).filter(
+        School.normalized_name == normalized_school_name,
+    ).first()
+    if school is not None and not school.is_active:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A school with this name is inactive. Contact its administrator.")
+    school_created = school is None
+    if school is None:
+        base_slug = re.sub(r"[^a-z0-9]+", "-", school_name.casefold()).strip("-")[:100].strip("-") or "school"
+        slug = base_slug
+        suffix = 2
+        while db.query(School.id).filter(School.slug == slug).first():
+            slug = f"{base_slug}-{suffix}"
+            suffix += 1
+        # A newly named school is not joinable until the first registrant
+        # proves control of their email address.
+        school = School(
+            name=school_name,
+            normalized_name=normalized_school_name,
+            slug=slug,
+            is_active=False,
+            registration_pending=True,
+        )
+        db.add(school)
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail="The school name was registered at the same time. Please try again.",
+            )
+
+        # The first registrant becomes active administrator only after email verification.
+        db.info["school_id"] = school.id
+        admin_role = seed_new_school(db)["Admin"]
+        membership = SchoolMembership(
+            school_id=school.id, user_id=new_user.id,
+            role_id=admin_role.id, is_active=False,
+        )
+    else:
+        db.info["school_id"] = school.id
+        staff_role = db.query(Role).filter(Role.name == "Staff").first()
+        if staff_role is None:
+            db.rollback()
+            raise HTTPException(status_code=503, detail="School roles are not initialized")
+        membership = SchoolMembership(
+            school_id=school.id, user_id=new_user.id,
+            role_id=staff_role.id, is_active=False,
+        )
+    db.add(membership)
+    raw_verification_token = _new_email_verification_token(
+        db, new_user.id, school.id, new_school_registration=school_created,
+    )
     AuditLogger.log_action(
         db, "user", new_user.id, "register",
         new_values={"email": new_user.email, "full_name": new_user.full_name},
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="The school name or email was registered at the same time. Please try again.")
     db.refresh(new_user)
 
     try:
-        send_welcome_email(new_user.email, new_user.full_name)
+        _send_email_verification(new_user, raw_verification_token)
     except Exception:
-        # Registration already succeeded — a failed welcome email shouldn't
-        # fail the request.
-        logger.exception("Failed to send welcome email")
+        # The account and token remain persisted; the generic resend endpoint
+        # can issue another link without exposing whether an address exists.
+        logger.exception("Failed to send email verification link")
 
-    _notify_admins_of_new_account(db, background_tasks, new_user)
+    if not school_created:
+        _notify_admins_of_new_account(db, background_tasks, new_user, school.id)
     return new_user
+
+
+@router.post("/verify-email")
+@limiter.limit("10/minute")
+def verify_email(request: Request, data: VerifyEmailRequest, db: Session = Depends(get_db)):
+    """Consume a one-time email link; newly registered schools await owner review."""
+    token_hash = _hash_token(data.token)
+    # The link alone is not enough: someone could have signed up with another
+    # person's address, and that person's click would verify the wrong password.
+    pending = db.query(EmailVerificationToken).filter(EmailVerificationToken.token_hash == token_hash).first()
+    owner = db.get(User, pending.user_id) if pending else None
+    if owner is None or not verify_password(data.password, owner.hashed_password):
+        raise HTTPException(status_code=400, detail="This link or password is not valid. "
+                            "If you did not choose the password, reset it first.")
+    result = db.execute(
+        update(EmailVerificationToken)
+        .where(
+            EmailVerificationToken.token_hash == token_hash,
+            EmailVerificationToken.used.is_(False),
+            EmailVerificationToken.expires_at >= datetime.utcnow(),
+        )
+        .values(used=True)
+    )
+    if result.rowcount == 0:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="This verification link is invalid, expired, or already used.")
+
+    token_row = db.query(EmailVerificationToken).filter(
+        EmailVerificationToken.token_hash == token_hash,
+    ).first()
+    user = db.get(User, token_row.user_id) if token_row else None
+    school = db.get(School, token_row.school_id) if token_row else None
+    if token_row is None or user is None or school is None:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="This verification link is invalid, expired, or already used.")
+
+    user.email_verified = True
+    db.info["school_id"] = school.id
+    AuditLogger.log_action(db, "user", user.id, "email_verified")
+    db.commit()
+    if token_row.new_school_registration:
+        return {"message": "Email verified. Your school registration is pending application-owner review."}
+    return {"message": "Email verified. A school administrator must approve your access before you can sign in."}
+
+
+@router.post("/resend-verification")
+@limiter.limit("3/hour")
+def resend_verification(
+    request: Request,
+    data: ResendVerificationRequest,
+    db: Session = Depends(get_db),
+):
+    """Resend a verification link without revealing whether an email exists."""
+    user = db.query(User).filter(User.email == data.email).first()
+    if user is not None and not user.email_verified:
+        previous = db.query(EmailVerificationToken).filter(
+            EmailVerificationToken.user_id == user.id,
+        ).order_by(EmailVerificationToken.created_at.desc()).first()
+        if previous is not None:
+            raw_token = _new_email_verification_token(
+                db, user.id, previous.school_id, previous.new_school_registration,
+            )
+            db.commit()
+            try:
+                _send_email_verification(user, raw_token)
+            except Exception:
+                logger.exception("Failed to resend email verification link")
+    return {"message": "If the account needs email verification, a new link has been sent."}
 
 
 # Registration is unauthenticated, so cap how often it can email admins: after one alert,
 # further ones are skipped for a while (admins still see the sidebar badge and the full
 # list in User Management). Per process, which is enough to blunt a flood.
 ADMIN_ALERT_COOLDOWN_SECONDS = 300
-_last_admin_alert: float | None = None
+_last_admin_alert: dict[int, float] = {}
 
 
 def _now() -> float:
     return time.monotonic()
 
 
-def _notify_admins_of_new_account(db: Session, background_tasks: BackgroundTasks, new_user: User) -> None:
+def _notify_admins_of_new_account(
+    db: Session, background_tasks: BackgroundTasks, new_user: User, school_id: int,
+) -> None:
     """Email every active user who can approve accounts, after the response is sent so
     registration doesn't wait on the mail provider. One failed send must not skip the other admins."""
-    global _last_admin_alert
     now = _now()
-    if _last_admin_alert is not None and now - _last_admin_alert < ADMIN_ALERT_COOLDOWN_SECONDS:
+    last = _last_admin_alert.get(school_id)
+    if last is not None and now - last < ADMIN_ALERT_COOLDOWN_SECONDS:
         logger.info("Skipping admin alert for %s: one was sent in the last %ss", new_user.email, ADMIN_ALERT_COOLDOWN_SECONDS)
         return
-    _last_admin_alert = now
-    admin_emails = [
-        email for (email,) in db.query(User.email).filter(
+    _last_admin_alert[school_id] = now
+    admin_emails = [email for (email,) in (
+        db.query(User.email)
+        .join(SchoolMembership, SchoolMembership.user_id == User.id)
+        .join(Role, SchoolMembership.role_id == Role.id)
+        .join(Role.permissions)
+        .filter(
+            SchoolMembership.school_id == school_id,
+            SchoolMembership.is_active.is_(True),
             User.is_active.is_(True),
-            User.role.has(Role.permissions.any(Permission.key == "user_management")),
+            Permission.key == "user_management",
         )
-    ]
+    )]
     frontend_url = (os.getenv("FRONTEND_URL") or "http://localhost:4200").rstrip("/")
     background_tasks.add_task(
         _send_admin_alerts, admin_emails, new_user.full_name, new_user.email, f"{frontend_url}/user-management",
@@ -161,34 +373,63 @@ def login(request: Request, credentials: UserLogin, db: Session = Depends(get_db
     """
     user = authenticate_user(db, credentials.email, credentials.password)
     if not user:
-        # No matching account, or wrong password — no real user to attach
-        # the log entry to, so entity_id=0 is a sentinel; the attempted
-        # email is preserved in new_values so the attempt is still traceable.
-        AuditLogger.log_action(
-            db, "user", 0, "login_failed",
-            new_values={"attempted_email": credentials.email},
-        )
-        db.commit()
+        # unknown addresses belong to no school, so only real accounts can be recorded
+        known = db.query(User).filter(User.email == credentials.email).first()
+        if known:
+            _log_user_action_for_memberships(db, known.id, "login_failed")
+            db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if not user.is_active:
-        AuditLogger.log_action(db, "user", user.id, "login_blocked_inactive")
-        db.commit()
+    if not user.email_verified:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Your account is not active yet. Ask an administrator to enable it.",
+            detail="Verify your email address before signing in. You can request a new verification link below.",
         )
 
-    AuditLogger.log_action(db, "user", user.id, "login")
+    if not user.is_active:
+        _log_user_action_for_memberships(db, user.id, "login_blocked_inactive")
+        db.commit()
+        awaiting_owner_review = db.query(SchoolMembership.id).join(School).filter(
+            SchoolMembership.user_id == user.id,
+            SchoolMembership.is_active.is_(False),
+            School.is_active.is_(False),
+        ).first()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Your school registration is awaiting application-owner approval."
+                if awaiting_owner_review
+                else "Your account is not active yet. Ask a school administrator to enable it."
+            ),
+        )
+
+    db.info["school_id"] = None
+    memberships = db.query(SchoolMembership).join(School).filter(
+        SchoolMembership.user_id == user.id,
+        SchoolMembership.is_active.is_(True),
+        School.is_active.is_(True),
+    ).all()
+    if not memberships and not user.is_platform_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account does not have access to an active school.")
+
+    # SchoolMembership is the durable link between this globally unique email
+    # account and each school. A user with one membership enters that school
+    # directly; multi-school users choose from their memberships in the app.
+    selected_school_id = memberships[0].school_id if len(memberships) == 1 else None
+    if selected_school_id is not None:
+        db.info["school_id"] = selected_school_id
+        AuditLogger.log_action(db, "user", user.id, "login")
+    elif memberships:
+        _log_user_action_for_memberships(db, user.id, "login")
     db.commit()
 
     # Create access token (sub must be string per JWT spec)
     access_token = create_access_token(data=token_claims(user))
-    return {"access_token": access_token, "token_type": "bearer"}
+    return {"access_token": access_token, "token_type": "bearer", "school_id": selected_school_id}
 
 
 @router.post("/forgot-password", status_code=status.HTTP_200_OK)
@@ -204,11 +445,11 @@ def forgot_password(request: Request, data: ForgotPasswordRequest, db: Session =
     # an unregistered email or a misconfigured mail provider — the same way
     # login_failed logs an attempted_email with no matching user (entity_id=0).
     user = db.query(User).filter(User.email == data.email).first()
-    AuditLogger.log_action(
-        db, "user", user.id if user else 0, "forgot_password_requested",
-        new_values={"attempted_email": data.email},
-    )
-    db.commit()
+    if user:
+        _log_user_action_for_memberships(
+            db, user.id, "forgot_password_requested",
+        )
+        db.commit()
 
     # If email sending is unconfigured, there's no point creating a token
     # that can never be delivered — short-circuit before creating one,
@@ -300,7 +541,7 @@ def reset_password(request: Request, data: ResetPasswordRequest, db: Session = D
 
     user.hashed_password = hash_password(data.new_password)
     _end_reset_links(db, user.id)
-    AuditLogger.log_action(db, "user", user.id, "reset_password")
+    _log_user_action_for_memberships(db, user.id, "reset_password")
     db.commit()
 
     try:
@@ -355,7 +596,11 @@ def change_password(
 
 
 @router.get("/me", response_model=UserOut)
-def get_me(current_user: User = Depends(get_current_user)):
+def get_me(
+    current_user: User = Depends(get_authenticated_user),
+    db: Session = Depends(get_db),
+    x_school_id: int | None = Header(default=None, alias="X-School-ID"),
+):
     """
     Get current authenticated user's information.
 
@@ -365,4 +610,39 @@ def get_me(current_user: User = Depends(get_current_user)):
     Returns:
         Current user information
     """
-    return current_user
+    # This endpoint exposes only the caller's own account. When a school
+    # header is present, return that school's role for frontend permissions.
+    db.info["school_id"] = None
+    membership = None
+    if x_school_id is None:
+        memberships = db.query(SchoolMembership).join(School).filter(
+            SchoolMembership.user_id == current_user.id,
+            SchoolMembership.is_active.is_(True),
+            School.is_active.is_(True),
+        ).all()
+        if len(memberships) == 1:
+            membership = memberships[0]
+            db.info["school_id"] = membership.school_id
+    else:
+        membership = db.query(SchoolMembership).join(School).filter(
+            SchoolMembership.user_id == current_user.id,
+            SchoolMembership.school_id == x_school_id,
+            SchoolMembership.is_active.is_(True),
+            School.is_active.is_(True),
+        ).first()
+        if membership is None:
+            raise HTTPException(status_code=403, detail="You do not have access to this school")
+        db.info["school_id"] = membership.school_id
+    return {
+        "id": current_user.id,
+        "email": current_user.email,
+        "full_name": current_user.full_name,
+        # Application owners may have no tenant membership at all. Their
+        # account status is still meaningful for the platform-only routes.
+        "is_active": current_user.is_active and (
+            membership.is_active if membership else current_user.is_platform_admin
+        ),
+        "is_platform_admin": current_user.is_platform_admin,
+        "role": membership.role if membership else None,
+        "created_at": current_user.created_at,
+    }

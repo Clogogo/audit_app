@@ -16,6 +16,7 @@ vi.mock('react-router-dom', () => ({
 describe('Register page', () => {
   it('says the account waits for an administrator and goes to sign in', async () => {
     render(<Register />);
+    fireEvent.change(screen.getByLabelText(/School Name/), { target: { value: 'MLS' } });
     fireEvent.change(screen.getByLabelText(/Email/), { target: { value: 'new@example.com' } });
     fireEvent.change(screen.getByLabelText(/Password/), { target: { value: 'secret123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create Account' }));

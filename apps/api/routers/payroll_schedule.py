@@ -31,6 +31,7 @@ from routers.payroll import (
 )
 from utils.auth import require_permission
 from utils.payroll_recon import ScheduleRow, check_account, link_and_fill, reconcile, within_tolerance
+from utils.transaction_splits import effective_transaction_filter
 
 router = APIRouter(prefix="/payroll", tags=["payroll"], dependencies=[Depends(require_permission("staff"))])
 
@@ -68,6 +69,7 @@ def _month_salary_payments(db: Session, year: int, month: int) -> list[Transacti
     return (
         db.query(Transaction)
         .filter(
+            effective_transaction_filter(),
             Transaction.type == "expense",
             Transaction.category == SALARY_CATEGORY,
             Transaction.date >= date(year, month, 1),

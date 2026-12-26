@@ -1,8 +1,10 @@
 import logging
 import os
+import re
 from pathlib import Path
 
 from sqlalchemy import create_engine, inspect, text, Boolean
+from sqlalchemy.schema import CreateTable
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 logger = logging.getLogger(__name__)
@@ -61,6 +63,10 @@ def initialize_database() -> None:
     Base.metadata.create_all(bind=engine)
 
     schema_updates = {
+        "schools": [
+            "normalized_name VARCHAR(200)",
+            "registration_pending BOOLEAN NOT NULL DEFAULT FALSE",
+        ],
         "transactions": [
             "bank VARCHAR(200)",
             "bank_account_id INTEGER REFERENCES bank_accounts(id) ON DELETE SET NULL",
@@ -68,6 +74,7 @@ def initialize_database() -> None:
             "duplicate_of_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL",
             "duplicate_reviewed INTEGER DEFAULT 0",
             "duplicate_confidence FLOAT",
+            "split_parent_id INTEGER REFERENCES transactions(id) ON DELETE CASCADE",
         ],
         "bank_transactions": [
             "suggested_category VARCHAR(100)",
@@ -131,12 +138,26 @@ def initialize_database() -> None:
         ],
         "users": [
             "is_admin BOOLEAN NOT NULL DEFAULT FALSE",
+            "is_platform_admin BOOLEAN NOT NULL DEFAULT FALSE",
+            "email_verified BOOLEAN NOT NULL DEFAULT TRUE",
             "role_id INTEGER REFERENCES roles(id) ON DELETE SET NULL",
         ],
         "stock_movements": [
             "unit_cost FLOAT",
         ],
     }
+
+    tenant_tables = (
+        "roles", "uploaded_files", "transactions", "bank_statements", "bank_transactions", "bank_accounts",
+        "assets", "staff", "staff_loans", "staff_loan_payments", "advance_payments", "school_loans",
+        "school_loan_payments", "payroll_entries", "teacher_bonuses", "bonus_types", "terms", "classes",
+        "payment_types", "charges", "students", "enrollments", "student_payments", "families",
+        "family_members", "rejected_matches", "inventory_items", "stock_requests", "stock_movements",
+        "school_profile", "app_settings", "audit_logs", "idempotency_keys", "account_mappings",
+        "payroll_reconciliations", "library_books", "book_loans", "chart_accounts",
+    )
+    for table_name in tenant_tables:
+        schema_updates.setdefault(table_name, []).append("school_id INTEGER NOT NULL DEFAULT 1")
 
     inspector = inspect(engine)
     existing_tables = set(inspector.get_table_names())
@@ -202,6 +223,11 @@ def initialize_database() -> None:
         # — which is exactly where it matters, since that's production.)
         connection.commit()
 
+        connection.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_transactions_split_parent_id ON transactions (split_parent_id)"
+        ))
+        connection.commit()
+
         # Backstop the app-layer duplicate-transaction-link check on school
         # loans with a real DB constraint (nullable unique — multiple NULLs
         # are always allowed, only non-null values must be distinct). Guarded
@@ -245,6 +271,8 @@ def initialize_database() -> None:
         if engine.dialect.name == "postgresql":
             bool_columns = [
                 ("users", "is_active"),
+                ("users", "email_verified"),
+                ("schools", "registration_pending"),
                 ("transactions", "is_potential_duplicate"),
                 ("transactions", "duplicate_reviewed"),
                 ("staff", "is_active"),
@@ -267,10 +295,152 @@ def initialize_database() -> None:
                 ))
             connection.commit()
 
+    _migrate_school_names()
+    _migrate_school_scoped_uniques()
+    _migrate_school_singletons()
+    _seed_default_school()
     _seed_roles_and_permissions()
+    _seed_default_memberships()
     _seed_bonus_types()
     _seed_classes()
     _seed_payment_types()
+
+
+def _migrate_school_scoped_uniques() -> None:
+    """Replace legacy globally unique school codes with per-school keys."""
+    from models import Base
+
+    scoped_keys = {
+        "roles": (("name",), "uq_role_school_name"),
+        "classes": (("code",), "uq_class_school_code"),
+        "payment_types": (("key",), "uq_payment_type_school_key"),
+        "bonus_types": (("key",), "uq_bonus_type_school_key"),
+        "inventory_items": (("sku",), "uq_inventory_item_school_sku"),
+        "idempotency_keys": (("key",), "uq_idempotency_school_key"),
+        "chart_accounts": (("code",), "uq_chart_account_school_code"),
+        "account_mappings": (("category", "tx_type"), "uq_account_mapping_school_category_type"),
+        "payroll_reconciliations": (("period_year", "period_month"), "uq_payroll_reconciliation_school_period"),
+    }
+    inspector = inspect(engine)
+    present = set(inspector.get_table_names())
+    legacy: set[str] = set()
+    for table_name, (value_columns, _new_index) in scoped_keys.items():
+        if table_name not in present:
+            continue
+        for constraint in inspector.get_unique_constraints(table_name):
+            if constraint.get("column_names") == list(value_columns):
+                legacy.add(table_name)
+                break
+
+    if engine.dialect.name == "sqlite" and legacy:
+        # SQLite cannot drop a table-level UNIQUE constraint. Rebuild only
+        # affected tables from current metadata, preserving all row IDs/data.
+        with engine.connect() as connection:
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            connection.commit()
+            for table_name in legacy:
+                source = Base.metadata.tables[table_name]
+                temporary = f"{table_name}_school_scope_new"
+                ddl = str(CreateTable(source).compile(dialect=engine.dialect))
+                ddl = re.sub(
+                    rf"(?im)^CREATE TABLE\s+{re.escape(table_name)}\b",
+                    f"CREATE TABLE {temporary}",
+                    ddl.lstrip(),
+                    count=1,
+                )
+                columns = [column.name for column in source.columns]
+                quoted = ", ".join(engine.dialect.identifier_preparer.quote(name) for name in columns)
+                with connection.begin():
+                    connection.execute(text(f"DROP TABLE IF EXISTS {temporary}"))
+                    connection.execute(text(ddl))
+                    connection.execute(text(
+                        f"INSERT INTO {temporary} ({quoted}) SELECT {quoted} FROM {table_name}"
+                    ))
+                    connection.execute(text(f"DROP TABLE {table_name}"))
+                    connection.execute(text(f"ALTER TABLE {temporary} RENAME TO {table_name}"))
+                    for index in source.indexes:
+                        index.create(connection, checkfirst=True)
+            connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+            connection.commit()
+        inspector = inspect(engine)
+
+    with engine.begin() as connection:
+        for table_name, (value_columns, index_name) in scoped_keys.items():
+            if table_name not in set(inspector.get_table_names()):
+                continue
+            if engine.dialect.name == "postgresql":
+                for constraint in inspector.get_unique_constraints(table_name):
+                    if constraint.get("column_names") == list(value_columns) and constraint.get("name"):
+                        quoted_constraint = engine.dialect.identifier_preparer.quote(constraint["name"])
+                        connection.execute(text(f"ALTER TABLE {table_name} DROP CONSTRAINT {quoted_constraint}"))
+            for index in inspector.get_indexes(table_name):
+                if index.get("unique") and index.get("column_names") == list(value_columns):
+                    quoted_index = engine.dialect.identifier_preparer.quote(index["name"])
+                    connection.execute(text(f"DROP INDEX IF EXISTS {quoted_index}"))
+            scoped_columns = ", ".join(("school_id", *value_columns))
+            connection.execute(text(f"CREATE UNIQUE INDEX IF NOT EXISTS {index_name} ON {table_name} ({scoped_columns})"))
+
+
+def _migrate_school_singletons() -> None:
+    """Enforce one profile and one settings row per school where data allows."""
+    for table_name, index_name in (
+        ("school_profile", "uq_school_profile_school_id"),
+        ("app_settings", "uq_app_settings_school_id"),
+    ):
+        if table_name not in set(inspect(engine).get_table_names()):
+            continue
+        with engine.connect() as connection:
+            duplicates = connection.execute(text(
+                f"SELECT school_id, COUNT(*) FROM {table_name} "
+                "GROUP BY school_id HAVING COUNT(*) > 1 LIMIT 1"
+            )).first()
+            if duplicates:
+                # Preserve existing rows for manual cleanup instead of
+                # deleting school data during startup. The ORM model
+                # constraint still protects fresh databases.
+                logger.warning(
+                    "Cannot add %s because school_id %s has duplicate rows; "
+                    "clean up that school's %s records to enable the constraint.",
+                    index_name, duplicates[0], table_name,
+                )
+                continue
+            connection.execute(text(
+                f"CREATE UNIQUE INDEX IF NOT EXISTS {index_name} ON {table_name} (school_id)"
+            ))
+            connection.commit()
+
+
+def _migrate_school_names() -> None:
+    """Backfill and uniquely index the normalized school-name lookup key."""
+    from utils.school_names import normalize_school_name
+
+    with engine.begin() as connection:
+        rows = connection.execute(text("SELECT id, name FROM schools")).all()
+        normalized_by_name: dict[str, list[tuple[int, str]]] = {}
+        for school_id, name in rows:
+            normalized = normalize_school_name(name or "")
+            normalized_by_name.setdefault(normalized, []).append((school_id, name or ""))
+
+        duplicates = [entries for entries in normalized_by_name.values() if len(entries) > 1]
+        if duplicates:
+            details = "; ".join(
+                ", ".join(f"id={school_id} name={name!r}" for school_id, name in entries)
+                for entries in duplicates
+            )
+            raise RuntimeError(
+                "Duplicate school names must be reconciled before startup can enforce uniqueness: "
+                + details
+            )
+
+        for school_id, name in rows:
+            normalized = normalize_school_name(name or "")
+            connection.execute(
+                text("UPDATE schools SET normalized_name = :normalized WHERE id = :school_id"),
+                {"normalized": normalized, "school_id": school_id},
+            )
+        connection.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_schools_normalized_name ON schools (normalized_name)"
+        ))
 
 
 # One (key, label) per app section — a fixed set defined by the app's own
@@ -286,6 +456,100 @@ _PERMISSION_SEEDS = [
 ]
 
 
+def _seed_default_school() -> None:
+    """Preserve the single-school installation as the first tenant."""
+    from models import School, SchoolProfile
+    from utils.school_names import clean_school_name, normalize_school_name
+
+    with SessionLocal() as session:
+        session.info["school_id"] = 1
+        if session.get(School, 1) is None:
+            profile = session.query(SchoolProfile).first()
+            name = clean_school_name(profile.name or "") if profile else ""
+            school_name = name or "Default School"
+            session.add(School(
+                id=1, name=school_name, normalized_name=normalize_school_name(school_name),
+                slug="default-school",
+            ))
+            session.commit()
+        if engine.dialect.name == "postgresql":
+            # an explicit id does not advance the sequence: the next school would collide
+            session.execute(text(
+                "SELECT setval(pg_get_serial_sequence('schools', 'id'), (SELECT MAX(id) FROM schools))"
+            ))
+            session.commit()
+
+
+def _seed_default_memberships() -> None:
+    """Move a single-school installation's users into school 1. Runs once: after
+    any membership exists, a user without one in school 1 belongs elsewhere."""
+    from models import Role, SchoolMembership, User
+
+    with SessionLocal() as session:
+        session.info["school_id"] = None
+        if session.query(SchoolMembership.id).first() is not None:
+            return
+        session.info["school_id"] = 1
+        staff = session.query(Role).filter(Role.name == "Staff").first()
+        accountant = session.query(Role).filter(Role.name == "Accountant").first()
+        fallback_role = staff or accountant
+        if fallback_role is None:
+            return
+        for user in session.query(User).all():
+            session.add(SchoolMembership(school_id=1, user_id=user.id, role_id=user.role_id or fallback_role.id))
+        session.commit()
+
+
+# name, description, is_system, permission keys (None: every one except those listed)
+_ROLE_SEEDS = [
+    ("Admin", "Full access to every section, including User Management.", True, set()),
+    ("Accountant", "Full access to financial data; cannot manage users or roles.", False, {"user_management"}),
+    ("Staff", "Dashboard only by default — grant sections as needed.", False, None),
+]
+
+
+def _add_roles(session, existing: set[str], permissions_by_key: dict) -> None:
+    from models import Role
+
+    for name, description, is_system, excluded in _ROLE_SEEDS:
+        if name not in existing:
+            role = Role(name=name, description=description, is_system=is_system)
+            role.permissions = [] if excluded is None else [
+                p for key, p in permissions_by_key.items() if key not in excluded]
+            session.add(role)
+
+
+def seed_new_school(session) -> dict:
+    """Default roles, bonus types, classes and fee types for the school the
+    session is scoped to. Fixed templates, never another school's rows. Does not
+    commit. Returns the roles by name."""
+    from models import Permission, Role
+
+    _add_roles(session, set(), {p.key: p for p in session.query(Permission).all()})
+    _add_bonus_types(session)
+    _add_classes(session)
+    _add_payment_types(session)
+    session.flush()
+    return {role.name: role for role in session.query(Role).all()}
+
+
+def _grant_later_permissions(session, permissions_by_key: dict) -> None:
+    """A permission added after a school was set up still reaches its Admin and
+    Accountant roles, once: what a school later removes stays removed. Additive
+    only; Staff never gains access by itself."""
+    from models import Role
+
+    scope = session.info.get("school_id", 1)
+    session.info["school_id"] = None
+    excluded_by_name = {name: excluded for name, _, _, excluded in _ROLE_SEEDS if excluded is not None}
+    for role in session.query(Role).filter(Role.name.in_(excluded_by_name)):
+        for key, permission in permissions_by_key.items():
+            if key not in excluded_by_name[role.name] and permission not in role.permissions:
+                role.permissions.append(permission)
+    session.commit()
+    session.info["school_id"] = scope
+
+
 def _seed_roles_and_permissions() -> None:
     """Idempotent permission/role seed, plus a one-time migration of any
     user that doesn't have a role yet. Uses the ORM (not raw connection.text)
@@ -293,14 +557,15 @@ def _seed_roles_and_permissions() -> None:
     column — imported lazily, same reason as the `from models import Base`
     import above: model registration must already be complete.
     """
-    from models import Permission, Role, User
+    from models import Permission, Role, SchoolMembership, User
 
     with SessionLocal() as session:
         existing_perm_keys = {p.key for p in session.query(Permission).all()}
+        new_keys = [key for key, _ in _PERMISSION_SEEDS if key not in existing_perm_keys]
         for key, label in _PERMISSION_SEEDS:
-            if key not in existing_perm_keys:
+            if key in new_keys:
                 session.add(Permission(key=key, label=label))
-        session.commit()
+        session.flush()
 
         permissions_by_key = {p.key: p for p in session.query(Permission).all()}
 
@@ -312,37 +577,13 @@ def _seed_roles_and_permissions() -> None:
         # must leave a fresh registration's role_id alone.
         is_first_ever_run = not existing_role_names
 
-        role_seeds = [
-            ("Admin", "Full access to every section, including User Management.", True, list(permissions_by_key)),
-            ("Accountant", "Full access to financial data; cannot manage users or roles.",
-             False, [k for k in permissions_by_key if k != "user_management"]),
-            ("Staff", "Dashboard only by default — grant sections as needed.", False, []),
-        ]
-        for name, description, is_system, perm_keys in role_seeds:
-            if name not in existing_role_names:
-                role = Role(name=name, description=description, is_system=is_system)
-                role.permissions = [permissions_by_key[k] for k in perm_keys]
-                session.add(role)
-        session.commit()
+        _add_roles(session, existing_role_names, permissions_by_key)
+        session.flush()
+        # committed together with the grant below, so a crash cannot leave a new permission ungranted
+        _grant_later_permissions(session, {key: permissions_by_key[key] for key in new_keys})
 
         admin_role = session.query(Role).filter(Role.name == "Admin").first()
         accountant_role = session.query(Role).filter(Role.name == "Accountant").first()
-
-        # Reconcile permission grants for Admin/Accountant every startup —
-        # the role_seeds loop above only fires once per role name, so a
-        # permission key added to _PERMISSION_SEEDS after those roles
-        # already exist (e.g. "inventory") would otherwise never reach
-        # them. Additive-only and idempotent; Staff is deliberately left
-        # alone — it should not auto-gain new section access.
-        if admin_role:
-            for perm in permissions_by_key.values():
-                if perm not in admin_role.permissions:
-                    admin_role.permissions.append(perm)
-        if accountant_role:
-            for key, perm in permissions_by_key.items():
-                if key != "user_management" and perm not in accountant_role.permissions:
-                    accountant_role.permissions.append(perm)
-        session.commit()
 
         # One-time legacy cutover, first run only: any user that predates the
         # Role table gets Admin (if is_admin was already set) or Accountant
@@ -371,6 +612,12 @@ def _seed_roles_and_permissions() -> None:
                 if target:
                     target.role_id = admin_role.id
                     target.is_active = True  # nobody else could enable it
+                    membership = session.query(SchoolMembership).filter_by(
+                        school_id=1, user_id=target.id,
+                    ).first()
+                    if membership:
+                        membership.role_id = admin_role.id
+                        membership.is_active = True
                     session.commit()
 
 
@@ -395,22 +642,27 @@ _BONUS_TYPE_SEEDS = [
 ]
 
 
-def _seed_bonus_types() -> None:
+def _add_bonus_types(session) -> None:
+    from models import BonusType
+
+    existing_keys = {b.key for b in session.query(BonusType).all()}
+    for key, label, basis_is_salary, default_percentage, description in _BONUS_TYPE_SEEDS:
+        if key not in existing_keys:
+            session.add(BonusType(
+                key=key, label=label, description=description,
+                calculation_method="percentage",
+                basis_is_salary=basis_is_salary,
+                default_percentage=default_percentage,
+            ))
+
+
+def _seed_bonus_types(school_id: int = 1) -> None:
     """Idempotent — only inserts keys that don't exist yet, same shape as
     _seed_roles_and_permissions(). Safe to run on every startup; never
     touches a row an admin has since edited or retired."""
-    from models import BonusType
-
     with SessionLocal() as session:
-        existing_keys = {b.key for b in session.query(BonusType).all()}
-        for key, label, basis_is_salary, default_percentage, description in _BONUS_TYPE_SEEDS:
-            if key not in existing_keys:
-                session.add(BonusType(
-                    key=key, label=label, description=description,
-                    calculation_method="percentage",
-                    basis_is_salary=basis_is_salary,
-                    default_percentage=default_percentage,
-                ))
+        session.info["school_id"] = school_id
+        _add_bonus_types(session)
         session.commit()
 
 
@@ -424,16 +676,21 @@ _CLASS_SEEDS = [
 ]
 
 
-def _seed_classes() -> None:
+def _add_classes(session) -> None:
     """Fills an empty class list. Admins can rename, re-code, retire or add
     classes afterward, so a list with anything in it is not topped up."""
     from models import Class
 
+    if session.query(Class).first() is None:
+        session.add_all([Class(code=code, name=name) for code, name in _CLASS_SEEDS])
+    else:
+        _rename_primary_to_basic(session)
+
+
+def _seed_classes(school_id: int = 1) -> None:
     with SessionLocal() as session:
-        if session.query(Class).first() is None:
-            session.add_all([Class(code=code, name=name) for code, name in _CLASS_SEEDS])
-        else:
-            _rename_primary_to_basic(session)
+        session.info["school_id"] = school_id
+        _add_classes(session)
         session.commit()
 
 
@@ -464,15 +721,19 @@ _PAYMENT_TYPE_SEEDS = [
 ]
 
 
-def _seed_payment_types() -> None:
-    """One-time seed of the payment types admins used to have hardcoded —
-    same idempotent shape as _seed_classes(). Admins can add new fee types
-    via the Payment Types CRUD endpoints."""
+def _add_payment_types(session) -> None:
+    """The payment types admins used to have hardcoded. Admins can add more via
+    the Payment Types CRUD endpoints."""
     from models import PaymentType
 
+    existing_keys = {p.key for p in session.query(PaymentType).all()}
+    for key, label in _PAYMENT_TYPE_SEEDS:
+        if key not in existing_keys:
+            session.add(PaymentType(key=key, label=label))
+
+
+def _seed_payment_types(school_id: int = 1) -> None:
     with SessionLocal() as session:
-        existing_keys = {p.key for p in session.query(PaymentType).all()}
-        for key, label in _PAYMENT_TYPE_SEEDS:
-            if key not in existing_keys:
-                session.add(PaymentType(key=key, label=label))
+        session.info["school_id"] = school_id
+        _add_payment_types(session)
         session.commit()

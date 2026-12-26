@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from models import PayrollEntry, Transaction
 from utils.report_builders import MONEY, TEXT, col, money, report, section
+from utils.transaction_splits import effective_transaction_filter
 
 # Annual personal income tax bands (width, rate), applied to gross pay. No reliefs: pension, NHF and rent relief are not recorded.
 PIT_BANDS = ((800_000, 0.0), (2_200_000, 0.15), (9_000_000, 0.18), (13_000_000, 0.21), (25_000_000, 0.23), (float("inf"), 0.25))
@@ -37,7 +38,7 @@ def pit(annual: float) -> float:
 
 
 def _expenses(db: Session, start: date, end: date, cats) -> list[Transaction]:
-    return db.query(Transaction).filter(Transaction.type == "expense", Transaction.category.in_(list(cats)),
+    return db.query(Transaction).filter(effective_transaction_filter(), Transaction.type == "expense", Transaction.category.in_(list(cats)),
                                         Transaction.date >= start, Transaction.date <= end).all()
 
 

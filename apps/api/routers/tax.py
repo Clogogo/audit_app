@@ -19,6 +19,7 @@ from sqlalchemy import extract
 from database import get_db
 from models import Transaction, Asset
 from routers.assets import calc_period_dep
+from utils.transaction_splits import effective_transaction_filter
 
 router = APIRouter(prefix="/tax", tags=["tax"], dependencies=[Depends(require_permission("tax"))])
 
@@ -173,7 +174,7 @@ def _build_summary(
     start_date: "date | None" = None,
     end_date: "date | None" = None,
 ) -> dict:
-    q = db.query(Transaction).filter(Transaction.type.in_(["income", "expense"]))
+    q = db.query(Transaction).filter(effective_transaction_filter(), Transaction.type.in_(["income", "expense"]))
     if start_date and end_date:
         q = q.filter(Transaction.date >= start_date, Transaction.date <= end_date)
     elif year:
@@ -455,12 +456,12 @@ def export_cit_excel(
     _start = sd or date(year, 1, 1)
     _end   = ed or ye
     inc_txns = db.query(Transaction).filter(
-        Transaction.type == "income",
+        effective_transaction_filter(), Transaction.type == "income",
         Transaction.date >= _start,
         Transaction.date <= _end,
     ).all()
     exp_txns = db.query(Transaction).filter(
-        Transaction.type == "expense",
+        effective_transaction_filter(), Transaction.type == "expense",
         Transaction.date >= _start,
         Transaction.date <= _end,
     ).all()

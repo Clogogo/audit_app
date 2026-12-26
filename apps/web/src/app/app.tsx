@@ -4,6 +4,7 @@ import { NotificationProvider } from '../hooks';
 import { AuthProvider } from '../contexts/AuthContext';
 import { ProtectedRoute } from '../components/ProtectedRoute';
 import { PermissionRoute } from '../components/PermissionRoute';
+import { PlatformAdminRoute } from '../components/PlatformAdminRoute';
 import { HomeRoute } from '../components/HomeRoute';
 import { Layout } from '../components/Layout';
 import { LoadingScreen } from '../components/LoadingScreen';
@@ -12,6 +13,7 @@ import { Login } from '../pages/Login';
 import { Register } from '../pages/Register';
 import { ForgotPassword } from '../pages/ForgotPassword';
 import { ResetPassword } from '../pages/ResetPassword';
+import { VerifyEmail } from '../pages/VerifyEmail';
 
 // Everything behind sign-in loads when first visited, to keep the first download small.
 const Transactions = lazy(() => import('../pages/Transactions').then(m => ({ default: m.Transactions })));
@@ -48,6 +50,7 @@ const StockRequests = lazy(() => import('../pages/StockRequests').then(m => ({ d
 const StockMovements = lazy(() => import('../pages/StockMovements').then(m => ({ default: m.StockMovements })));
 const InventoryReport = lazy(() => import('../pages/InventoryReport').then(m => ({ default: m.InventoryReport })));
 const SchoolProfile = lazy(() => import('../pages/SchoolProfile').then(m => ({ default: m.SchoolProfile })));
+const Settings = lazy(() => import('../pages/Settings').then(m => ({ default: m.Settings })));
 const SchoolCalendar = lazy(() => import('../pages/SchoolCalendar').then(m => ({ default: m.SchoolCalendar })));
 const SystemLog = lazy(() => import('../pages/SystemLog').then(m => ({ default: m.SystemLog })));
 const Library = lazy(() => import('../pages/Library').then(m => ({ default: m.Library })));
@@ -71,6 +74,7 @@ export function App() {
             <Route path="/register" element={<Register />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/reset-password" element={<ResetPassword />} />
+            <Route path="/verify-email" element={<VerifyEmail />} />
 
             {/* "/" shows the Landing page signed-out, or the Dashboard
                 (any active logged-in user, regardless of role) signed-in. */}
@@ -121,8 +125,9 @@ export function App() {
                         <Route path="/inventory/movements" element={<PermissionRoute permission="inventory"><StockMovements /></PermissionRoute>} />
                         <Route path="/inventory/reports" element={<PermissionRoute permission="inventory"><InventoryReport /></PermissionRoute>} />
                         <Route path="/library" element={<PermissionRoute permission="inventory"><Library /></PermissionRoute>} />
-                        <Route path="/system-log" element={<PermissionRoute permission="user_management"><SystemLog /></PermissionRoute>} />
+                        <Route path="/system-log" element={<PlatformAdminRoute><SystemLog /></PlatformAdminRoute>} />
                         <Route path="/school-profile" element={<PermissionRoute permission="user_management"><SchoolProfile /></PermissionRoute>} />
+                        <Route path="/settings" element={<PermissionRoute permission="user_management"><Settings /></PermissionRoute>} />
                         <Route path="/user-management" element={<PermissionRoute permission="user_management"><UserManagement /></PermissionRoute>} />
                         <Route path="/role-management" element={<PermissionRoute permission="user_management"><RoleManagement /></PermissionRoute>} />
                       </Routes>

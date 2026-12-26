@@ -384,7 +384,7 @@ async def import_statement_transactions(
         raise HTTPException(status_code=400, detail="Duplicate transaction_index values in import request")
     existing_transactions = (
         db.query(Transaction)
-        .filter(Transaction.date.in_(request_dates))
+        .filter(Transaction.split_parent_id.is_(None), Transaction.date.in_(request_dates))
         .all()
     )
     transactions_by_date: dict[date_type, list[Transaction]] = defaultdict(list)

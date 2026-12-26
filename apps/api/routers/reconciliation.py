@@ -50,6 +50,7 @@ def _auto_match_statement(db: Session, stmt_id: int, stmt_account_id: int | None
         date_end = btx.date + timedelta(days=3)
 
         candidate_query = db.query(Transaction).filter(
+            Transaction.split_parent_id.is_(None),
             Transaction.amount.between(btx.amount - 0.01, btx.amount + 0.01),
             Transaction.date.between(date_start, date_end),
         )
@@ -195,7 +196,7 @@ def reconciliation_status(stmt_id: int, db: Session = Depends(get_db)):
 @router.get("/{stmt_id}/export")
 def export_reconciliation(
     stmt_id: int,
-    format: str = Query("csv", regex="^(csv|pdf)$"),
+    format: str = Query("csv", pattern="^(csv|pdf)$"),
     db: Session = Depends(get_db),
 ):
     stmt = db.get(BankStatement, stmt_id)

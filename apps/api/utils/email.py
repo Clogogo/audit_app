@@ -144,6 +144,22 @@ def send_password_reset_email(to_email: str, reset_link: str) -> None:
     _send(to_email, "Reset your FinanceAudit password", body_html)
 
 
+def send_email_verification_email(to_email: str, verify_link: str) -> None:
+    safe_link = html.escape(verify_link, quote=True)
+    body_html = _card(
+        eyebrow="Email verification",
+        heading="Confirm your email address",
+        body="Confirm that you control this email address to finish setting up your FinanceAudit account.",
+        footnote=(
+            f"This link expires in 24 hours. If you did not create this account, ignore this email. "
+            f"You can also copy this link into your browser: {safe_link}"
+        ),
+        cta_label="Confirm email",
+        cta_link=safe_link,
+    )
+    _send(to_email, "Confirm your FinanceAudit email address", body_html)
+
+
 def send_welcome_email(to_email: str, full_name: str | None = None) -> None:
     # full_name is user-controlled at registration time — escape before
     # it goes into the HTML heading, or a crafted name could inject markup.

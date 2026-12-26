@@ -5,6 +5,7 @@ import json
 from sqlalchemy.orm import Session
 
 from models import Charge, Enrollment, FamilyMember, StudentPayment, Term, Transaction
+from utils.transaction_splits import effective_transaction_filter
 
 
 def applies_to(charge: Charge, enrollment: Enrollment) -> bool:
@@ -76,7 +77,7 @@ def full_ledger(db: Session) -> dict[int, dict]:
     for payment, tx in (
         db.query(StudentPayment, Transaction)
         .join(Transaction, StudentPayment.transaction_id == Transaction.id)
-        .filter(Transaction.type == "income")
+        .filter(Transaction.type == "income", effective_transaction_filter())
         .order_by(StudentPayment.id)
     ):
         enrollment = by_id.get(payment.enrollment_id)

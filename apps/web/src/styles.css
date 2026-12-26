@@ -98,3 +98,22 @@
 .category-bar-fill {
   width: var(--bar-w, 0%);
 }
+@media print {
+  body:has(.soa-print-root) * { visibility: hidden !important; }
+  .soa-print-root, .soa-print-root * { visibility: visible !important; }
+  .soa-print-root {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: 0 !important;
+    background: white !important;
+    color: black !important;
+    box-shadow: none !important;
+    transform: none !important;
+  }
+  .soa-no-print { display: none !important; }
+  .soa-print-root > button { display: none !important; }
+}

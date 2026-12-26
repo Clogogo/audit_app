@@ -185,6 +185,7 @@ def get_staff_ai_summary(db: Session = Depends(get_db)):
         term_text = "Current term: none configured"
 
     cache_key = (
+        db.info.get("school_id"),
         len(active_staff), inactive_count, total_monthly_gross,
         len(active_loans), total_loan_outstanding,
         len(open_advances), total_advance_outstanding,

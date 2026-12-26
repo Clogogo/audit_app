@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import SchoolLoan, SchoolLoanPayment, Transaction
+from utils.transaction_splits import effective_transaction_filter
 
 router = APIRouter(prefix="/school-loans", tags=["school-loans"], dependencies=[Depends(require_permission("tax"))])
 
@@ -267,7 +268,7 @@ def suggest_untracked_loan_transactions(db: Session = Depends(get_db)):
     }
     txs = (
         db.query(Transaction)
-        .filter(Transaction.type == "income", Transaction.category.in_(LOAN_INCOME_CATEGORIES))
+        .filter(effective_transaction_filter(), Transaction.type == "income", Transaction.category.in_(LOAN_INCOME_CATEGORIES))
         .order_by(Transaction.date.desc())
         .all()
     )
@@ -391,6 +392,7 @@ def match_transactions(
     txs = (
         db.query(Transaction)
         .filter(
+            effective_transaction_filter(),
             Transaction.type == tx_type,
             Transaction.date >= month_start,
             Transaction.date <= month_end,

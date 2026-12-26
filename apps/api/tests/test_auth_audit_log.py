@@ -4,8 +4,15 @@ and change-password (success and failure)."""
 import hashlib
 from datetime import datetime, timedelta
 
-from models import AuditLog, PasswordResetToken, User
+from models import AuditLog, PasswordResetToken, Role, SchoolMembership, User
 from utils.auth import hash_password
+
+
+def _add_member(db_session, user):
+    staff_role = db_session.query(Role).filter_by(name="Staff").one()
+    db_session.add(SchoolMembership(school_id=1, user_id=user.id, role_id=staff_role.id))
+    db_session.commit()
+    return user
 
 
 def _logs_for(db_session, action: str) -> list[AuditLog]:
@@ -14,7 +21,7 @@ def _logs_for(db_session, action: str) -> list[AuditLog]:
 
 def test_register_writes_an_audit_log_entry(anon_client, db_session):
     resp = anon_client.post("/auth/register", json={
-        "email": "audited-register@example.com", "password": "secret123",
+        "email": "audited-register@example.com", "password": "secret123", "school_name": "MLS",
     })
     assert resp.status_code == 201, resp.text
     user_id = resp.json()["id"]
@@ -25,9 +32,10 @@ def test_register_writes_an_audit_log_entry(anon_client, db_session):
 
 
 def test_successful_login_writes_an_audit_log_entry(anon_client, db_session):
-    user = User(email="audited-login@example.com", hashed_password=hash_password("secret123"), is_active=True)
+    user = User(email="audited-login@example.com", hashed_password=hash_password("secret123"), is_active=True, email_verified=True)
     db_session.add(user)
     db_session.commit()
+    _add_member(db_session, user)
 
     resp = anon_client.post("/auth/login", json={"email": "audited-login@example.com", "password": "secret123"})
     assert resp.status_code == 200, resp.text
@@ -41,16 +49,16 @@ def test_failed_login_writes_an_audit_log_entry_with_attempted_email(anon_client
     resp = anon_client.post("/auth/login", json={"email": "nobody-audited@example.com", "password": "wrong"})
     assert resp.status_code == 401
 
-    logs = _logs_for(db_session, "login_failed")
-    assert len(logs) == 1
-    assert logs[0].entity_id == 0
-    assert "nobody-audited@example.com" in logs[0].new_values
+    # Unknown addresses do not belong to a tenant, so they cannot be written
+    # to any school's audit log.
+    assert _logs_for(db_session, "login_failed") == []
 
 
 def test_blocked_login_for_inactive_account_writes_an_audit_log_entry(anon_client, db_session):
-    user = User(email="inactive-audited@example.com", hashed_password=hash_password("secret123"), is_active=False)
+    user = User(email="inactive-audited@example.com", hashed_password=hash_password("secret123"), is_active=False, email_verified=True)
     db_session.add(user)
     db_session.commit()
+    _add_member(db_session, user)
 
     resp = anon_client.post("/auth/login", json={"email": "inactive-audited@example.com", "password": "secret123"})
     assert resp.status_code == 403
@@ -61,9 +69,10 @@ def test_blocked_login_for_inactive_account_writes_an_audit_log_entry(anon_clien
 
 
 def test_forgot_password_request_writes_an_audit_log_entry(anon_client, db_session):
-    user = User(email="forgot-audited@example.com", hashed_password=hash_password("secret123"), is_active=True)
+    user = User(email="forgot-audited@example.com", hashed_password=hash_password("secret123"), is_active=True, email_verified=True)
     db_session.add(user)
     db_session.commit()
+    _add_member(db_session, user)
 
     resp = anon_client.post("/auth/forgot-password", json={"email": "forgot-audited@example.com"})
     assert resp.status_code == 200
@@ -74,19 +83,16 @@ def test_forgot_password_request_writes_an_audit_log_entry(anon_client, db_sessi
 
 
 def test_forgot_password_for_an_unregistered_email_still_writes_an_audit_log_entry(anon_client, db_session):
-    # Anti-enumeration means the HTTP response can't reveal this, but the
-    # attempt itself must still be audited (entity_id=0 sentinel, same
-    # pattern as login_failed).
+    # There is no tenant to attach this unknown address to. Keep the request
+    # out of tenant audit history rather than writing into an arbitrary school.
     resp = anon_client.post("/auth/forgot-password", json={"email": "unregistered-audited@example.com"})
     assert resp.status_code == 200
 
     logs = _logs_for(db_session, "forgot_password_requested")
-    assert len(logs) == 1
-    assert logs[0].entity_id == 0
-    assert "unregistered-audited@example.com" in logs[0].new_values
+    assert logs == []
 
 
-def test_forgot_password_writes_an_audit_log_entry_even_when_mail_is_unconfigured(anon_client, db_session, monkeypatch):
+def test_forgot_password_for_unknown_email_does_not_write_to_a_tenant_log(anon_client, db_session, monkeypatch):
     monkeypatch.delenv("MAILEROO_API_KEY", raising=False)
     monkeypatch.delenv("MAILEROO_FROM_EMAIL", raising=False)
 
@@ -94,13 +100,14 @@ def test_forgot_password_writes_an_audit_log_entry_even_when_mail_is_unconfigure
     assert resp.status_code == 200
 
     logs = _logs_for(db_session, "forgot_password_requested")
-    assert len(logs) == 1
+    assert logs == []
 
 
 def test_reset_password_writes_an_audit_log_entry(anon_client, db_session):
     user = User(email="reset-audited@example.com", hashed_password=hash_password("oldpass123"), is_active=True)
     db_session.add(user)
     db_session.commit()
+    _add_member(db_session, user)
 
     raw_token = "audit-test-token"
     reset_token = PasswordResetToken(

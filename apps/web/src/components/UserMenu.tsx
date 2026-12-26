@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, LogOut } from 'lucide-react';
 import type { User } from '../api/types';
+import type { SchoolContext } from '../api/client';
 import { cn } from '../lib/utils';
 
 interface UserMenuProps {
   user: User | null;
   onLogout: () => void;
+  schools?: SchoolContext[];
+  activeSchoolId?: number | null;
+  onSelectSchool?: (schoolId: number) => void;
 }
 
 function initials(name: string): string {
@@ -26,7 +30,9 @@ function Avatar({ text, className }: { text: string; className?: string }) {
   );
 }
 
-export function UserMenu({ user, onLogout }: UserMenuProps) {
+export function UserMenu({
+  user, onLogout, schools = [], activeSchoolId = null, onSelectSchool,
+}: UserMenuProps) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -86,8 +92,35 @@ export function UserMenu({ user, onLogout }: UserMenuProps) {
                   {user.role.name}
                 </span>
               )}
+              {user?.is_platform_admin && (
+                <span className="mt-1 inline-block rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+                  Application owner
+                </span>
+              )}
             </div>
           </div>
+          {schools.length > 1 && (
+            <div className="border-t px-2.5 py-2">
+              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Switch school</p>
+              {schools.map((school) => (
+                <button
+                  key={school.id}
+                  type="button"
+                  aria-current={school.id === activeSchoolId ? 'true' : undefined}
+                  onClick={() => {
+                    setOpen(false);
+                    if (school.id !== activeSchoolId) onSelectSchool?.(school.id);
+                  }}
+                  className={cn(
+                    'block w-full truncate rounded-lg px-2.5 py-2 text-left text-sm transition-colors hover:bg-accent',
+                    school.id === activeSchoolId && 'font-semibold text-primary',
+                  )}
+                >
+                  {school.name}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="border-t pt-1.5">
             <button
               type="button"

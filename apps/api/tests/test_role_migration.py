@@ -4,9 +4,21 @@ yet must land on Admin (if is_admin was set) or Accountant (everyone else),
 matching their prior defacto access level. Also covers the permission
 reconciliation added alongside it — backfilling a newly-added permission
 key onto Admin/Accountant roles that already existed before it was added."""
+import pytest
+
 from database import _seed_roles_and_permissions
-from models import Role, User
+from models import Permission, Role, RolePermission, User
 from utils.auth import hash_password
+
+
+@pytest.fixture(autouse=True)
+def _start_without_roles(db_session):
+    # These cases exercise the one-time migration path, which only runs when
+    # the role table is empty. The shared test fixture seeds normal roles for
+    # registration and endpoint tests, so clear just those rows here.
+    db_session.connection().execute(RolePermission.__table__.delete())
+    db_session.connection().execute(Role.__table__.delete())
+    db_session.commit()
 
 
 def test_existing_admin_user_migrates_to_the_admin_role(db_session):
@@ -105,6 +117,9 @@ def test_reconciliation_backfills_new_permission_onto_existing_admin_and_account
     db_session.commit()
     assert "inventory" not in {p.key for p in admin_role.permissions}
     assert "inventory" not in {p.key for p in accountant_role.permissions}
+    # ...including the permission itself, which did not exist yet
+    db_session.query(Permission).filter(Permission.key == "inventory").delete()
+    db_session.commit()
 
     _seed_roles_and_permissions()  # re-run: reconciliation should backfill it
 

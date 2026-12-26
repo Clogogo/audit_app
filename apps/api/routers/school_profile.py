@@ -12,11 +12,13 @@ import json
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from database import get_db
-from models import AuditLog, SchoolProfile
+from models import AuditLog, School, SchoolProfile
 from schemas import SchoolProfileIn, SchoolProfileOut
 from utils.auth import get_current_user, require_permission
+from utils.school_names import clean_school_name, normalize_school_name
 
 router = APIRouter(
     prefix="/school-profile",
@@ -32,9 +34,6 @@ _IMAGE_SIGNATURES: dict[str, bytes] = {
     "image/png": b"\x89PNG\r\n\x1a\n",
     "image/jpeg": b"\xff\xd8\xff",
 }
-
-_PROFILE_ID = 1  # singleton row
-
 
 def _to_out(profile: SchoolProfile | None) -> SchoolProfileOut:
     if profile is None:
@@ -57,7 +56,7 @@ def _to_out(profile: SchoolProfile | None) -> SchoolProfileOut:
 @router.get("", response_model=SchoolProfileOut)
 def get_school_profile(db: Session = Depends(get_db)):
     """Current profile, or blank defaults if it has never been saved."""
-    return _to_out(db.get(SchoolProfile, _PROFILE_ID))
+    return _to_out(db.query(SchoolProfile).first())
 
 
 @router.put(
@@ -67,12 +66,25 @@ def get_school_profile(db: Session = Depends(get_db)):
 )
 def update_school_profile(data: SchoolProfileIn, db: Session = Depends(get_db)):
     """Create or update the singleton profile (text fields only)."""
-    profile = db.get(SchoolProfile, _PROFILE_ID)
+    profile = db.query(SchoolProfile).first()
     fields = data.model_dump()
+    school = db.get(School, db.info.get("school_id"))
+    normalized_name = clean_school_name(fields.get("name") or "")
+    normalized_key = normalize_school_name(normalized_name) if normalized_name else ""
+    if school is not None and normalized_name:
+        name_taken = db.query(School.id).filter(
+            School.normalized_name == normalized_key,
+            School.id != school.id,
+        ).first()
+        if name_taken:
+            raise HTTPException(409, "Another school is already registered with that name.")
+        school.name = normalized_name
+        school.normalized_name = normalized_key
+        fields["name"] = normalized_name
 
     if profile is None:
         action, old_values = "create", None
-        profile = SchoolProfile(id=_PROFILE_ID, **fields)
+        profile = SchoolProfile(**fields)
         db.add(profile)
     else:
         action = "update"
@@ -80,11 +92,16 @@ def update_school_profile(data: SchoolProfileIn, db: Session = Depends(get_db)):
         for key, value in fields.items():
             setattr(profile, key, value)
 
-    db.add(AuditLog(
-        entity_type="school_profile", entity_id=_PROFILE_ID, action=action,
-        old_values=old_values, new_values=json.dumps(fields),
-    ))
-    db.commit()
+    try:
+        db.flush()
+        db.add(AuditLog(
+            entity_type="school_profile", entity_id=profile.id or 0, action=action,
+            old_values=old_values, new_values=json.dumps(fields),
+        ))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Another school is already registered with that name.")
     db.refresh(profile)
     return _to_out(profile)
 
@@ -114,18 +131,19 @@ async def upload_school_logo(
             400, detail="Unsupported image format. Please upload a JPG or PNG file."
         )
 
-    profile = db.get(SchoolProfile, _PROFILE_ID)
+    profile = db.query(SchoolProfile).first()
     if profile is None:
         # Logo uploaded before the profile form was ever saved — create the
         # singleton with a blank name so the row exists to hold the logo.
-        profile = SchoolProfile(id=_PROFILE_ID, name="")
+        profile = SchoolProfile(name="")
         db.add(profile)
 
     profile.logo_data = base64.b64encode(contents).decode("ascii")
     profile.logo_mime = mime
 
+    db.flush()
     db.add(AuditLog(
-        entity_type="school_profile", entity_id=_PROFILE_ID, action="logo_update",
+        entity_type="school_profile", entity_id=profile.id or 0, action="logo_update",
         new_values=json.dumps({"logo_mime": mime, "logo_bytes": len(contents)}),
     ))
     db.commit()
@@ -136,7 +154,7 @@ async def upload_school_logo(
 def get_branding(db: Session) -> tuple[str | None, bytes | None]:
     """(school_name, logo_bytes) for report covers and headers — both None
     when the profile has never been saved. Used by the PDF/Excel exporters."""
-    profile = db.get(SchoolProfile, _PROFILE_ID)
+    profile = db.query(SchoolProfile).first()
     if profile is None:
         return None, None
     name = (profile.name or "").strip() or None

@@ -7,7 +7,7 @@ import os
 from datetime import datetime, timedelta
 from typing import Optional
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
 from passlib.context import CryptContext
@@ -99,7 +99,7 @@ def decode_token(token: str) -> dict:
         )
 
 
-def get_current_user(
+def get_authenticated_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ) -> User:
@@ -160,13 +160,57 @@ def get_current_user(
     return user
 
 
+def require_platform_admin(user: User = Depends(get_authenticated_user)) -> User:
+    """Authorize application owners, separately from school permissions."""
+    if not user.is_platform_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Application administrator access required",
+        )
+    return user
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+    x_school_id: int | None = Header(default=None, alias="X-School-ID"),
+) -> User:
+    """Authenticate and bind the request DB session to one school."""
+    user = get_authenticated_user(credentials, db)
+    from models import School, SchoolMembership
+    # Membership selection is the one cross-tenant lookup required to bind
+    # this request. The session defaults to school 1 before auth completes.
+    db.info["school_id"] = None
+    memberships = db.query(SchoolMembership).join(School).filter(
+        SchoolMembership.user_id == user.id,
+        SchoolMembership.is_active.is_(True),
+        School.is_active.is_(True),
+    ).all()
+    membership = next((m for m in memberships if m.school_id == x_school_id), None) if x_school_id is not None else None
+    if x_school_id is not None and membership is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have access to this school")
+    if x_school_id is None and len(memberships) == 1:
+        membership = memberships[0]
+    if membership is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Select a school context before accessing school data",
+        )
+    db.info["school_id"] = membership.school_id
+    user.active_role = membership.role
+    user.active_school_id = membership.school_id
+
+    return user
+
+
 def require_permission(*permission_keys: str):
     """Dependency factory layering on top of get_current_user — 403 for any
     authenticated user whose role grants none of permission_keys. Use as
     dependencies=[Depends(require_permission("..."))] on a router, or as a
     per-endpoint parameter when the endpoint also needs the resolved user."""
     def _check(current_user: User = Depends(get_current_user)) -> User:
-        granted = {p.key for p in current_user.role.permissions} if current_user.role else set()
+        active_role = getattr(current_user, "active_role", current_user.role)
+        granted = {p.key for p in active_role.permissions} if active_role else set()
         if granted.isdisjoint(permission_keys):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

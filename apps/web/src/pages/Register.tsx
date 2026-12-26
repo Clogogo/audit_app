@@ -16,6 +16,7 @@ export function Register() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
+  const [schoolName, setSchoolName] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -29,8 +30,8 @@ export function Register() {
     setLoading(true);
 
     try {
-      await register(email, password, fullName);
-      notify.success('Account created. You can sign in once an administrator enables it.');
+      await register(email, password, schoolName, fullName);
+      notify.success('Check your email and confirm the address. New school registrations then wait for application-owner approval; existing schools require their administrator to approve access.');
       navigate('/login');
     } catch (err: any) {
       // Handle validation errors from FastAPI/Pydantic
@@ -64,7 +65,7 @@ export function Register() {
   return (
     <AuthLayout
       title="Create an Account"
-      description="Sign up to start managing your finances"
+      description="Enter your school name to create a school workspace or request access to an existing one"
       footer={
         <>
           Already have an account?{' '}
@@ -75,6 +76,21 @@ export function Register() {
       }
     >
       <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="space-y-2">
+          <Label htmlFor="schoolName">School Name <span className="text-destructive">*</span></Label>
+          <Input
+            id="schoolName"
+            type="text"
+            placeholder="Enter your school name"
+            value={schoolName}
+            onChange={(e) => setSchoolName(e.target.value)}
+            required
+            minLength={2}
+            maxLength={200}
+            disabled={loading}
+          />
+          <p className="text-xs text-muted-foreground">A new school stays inactive until the application owner reviews it. An existing name sends an access request to that school.</p>
+        </div>
         <div className="space-y-2">
           <Label htmlFor="fullName">Full Name</Label>
           <Input

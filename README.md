@@ -72,6 +72,24 @@ Backend (`apps/api/.env`, see [`.env.example`](apps/api/.env.example)):
 | `MAX_UPLOAD_SIZE_MB` | No | Defaults to `50` |
 | `SQL_ECHO` | No | Set `True` to log SQL queries |
 
+### Database and school setup
+
+The API initializes the database at startup. SQLAlchemy creates missing tables, then `initialize_database()` adds columns/indexes needed by older installations and seeds the base school, permissions, and default role templates. Locally it uses `finance.db` in the repository root unless `DB_PATH` points elsewhere. In production, `DATABASE_URL` points to the shared Neon Postgres database; each API instance uses that same database.
+
+Registration normalizes the submitted school name and either finds the existing active school or creates a new `schools` row. A new school gets a generated database ID, copies the default role templates, and links the first registrant to it through `school_memberships` as the active school administrator. A registration for an existing school creates a pending membership for that user's email. Tenant records carry `school_id` so each school reads and writes its own data.
+
+### Application owner access
+
+School administrators and the application owner are separate roles. System Log is reserved for the application owner and is checked by the API, not just hidden in navigation. To grant owner access, first create an account and ensure it has an active school membership, then run this operator command against the intended database:
+
+```bash
+cd apps/api
+.venv/bin/python manage_platform_admin.py owner@example.com
+```
+
+The command sets `users.is_platform_admin`; it requires database access and is not exposed as an HTTP endpoint. Set `DATABASE_URL` to the production database when promoting the production owner. To revoke access, add `--revoke`.
+
+
 > Note: `render.yaml` and `.env.example` also reference `CORS_ORIGINS`, but the current code only reads `FRONTEND_URL` for CORS — `CORS_ORIGINS` is unused.
 
 Frontend (`apps/web/.env` or root `.env` consumed by Vite): `VITE_API_URL` — the backend base URL. Falls back to `http://localhost:8000` if unset.

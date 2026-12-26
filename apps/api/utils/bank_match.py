@@ -30,6 +30,13 @@ def adopt_bank_account(db: Session, tx: Transaction, line: BankTransaction, acco
     AuditLogger.log_update(db, "transaction", tx.id, old, {"bank": tx.bank, "bank_account_id": account.id})
     # kept separately so that unmatching knows what to put back
     AuditLogger.log_action(db, "transaction", tx.id, _ADOPTED, old, {"bank_account_id": account.id})
+    for child in tx.split_lines:
+        child_old = {"bank": child.bank, "bank_account_id": child.bank_account_id}
+        child.bank, child.bank_account_id = tx.bank, account.id
+        AuditLogger.log_update(db, "transaction", child.id, child_old,
+                               {"bank": child.bank, "bank_account_id": child.bank_account_id})
+        AuditLogger.log_action(db, "transaction", child.id, _ADOPTED, child_old,
+                               {"bank_account_id": child.bank_account_id})
 
 
 def _line_has_its_own_record(db: Session, tx: Transaction, line: BankTransaction, account_id: int) -> bool:
@@ -40,7 +47,7 @@ def _line_has_its_own_record(db: Session, tx: Transaction, line: BankTransaction
         BankTransaction.matched_transaction_id.isnot(None), BankTransaction.id != line.id,
     )
     return db.query(Transaction.id).filter(
-        Transaction.id != tx.id, Transaction.id.notin_(other_lines),
+        Transaction.id != tx.id, Transaction.split_parent_id.is_(None), Transaction.id.notin_(other_lines),
         Transaction.bank_account_id == account_id, Transaction.type == tx.type, Transaction.date == line.date,
         Transaction.amount.between(line.amount - 0.01, line.amount + 0.01),
     ).first() is not None
@@ -68,6 +75,8 @@ def hand_over_account(db: Session, gone: Transaction, kept: Transaction) -> None
     if new == old:
         return
     AuditLogger.log_update(db, "transaction", kept.id, old, new)
+    for child in kept.split_lines:
+        child.bank, child.bank_account_id = kept.bank, kept.bank_account_id
     if took_account and adopted:
         AuditLogger.log_action(db, "transaction", kept.id, _ADOPTED, old, {"bank_account_id": kept.bank_account_id})
 
@@ -97,6 +106,12 @@ def release_bank_account(db: Session, line: BankTransaction) -> None:
     old = {"bank": tx.bank, "bank_account_id": tx.bank_account_id}
     tx.bank, tx.bank_account_id = json.loads(entry.old_values)["bank"], None
     AuditLogger.log_update(db, "transaction", tx.id, old, {"bank": tx.bank, "bank_account_id": None})
+    # split lines always sit where their parent does, whether made before or after the match
+    for child in tx.split_lines:
+        child_old = {"bank": child.bank, "bank_account_id": child.bank_account_id}
+        child.bank, child.bank_account_id = tx.bank, None
+        AuditLogger.log_update(db, "transaction", child.id, child_old,
+                               {"bank": child.bank, "bank_account_id": None})
 
 
 def held_by_statement(db: Session, statement_id: int) -> set[int]:

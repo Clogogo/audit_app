@@ -10,6 +10,7 @@ import {
   Pencil,
 } from 'lucide-react';
 import { addOtherDeduction, computePayroll, createStaffMember, getBonusTypes, getNextPayrollMonth, getSavedReconciliation, getTerms, listStaffMembers, processPayroll, resetPayroll, updateStaffMember } from '../api/client';
+import { readSchoolItem, removeSchoolItem, schoolKey } from '../lib/activeSchool';
 import type { BonusType, PayrollEntryOut, PayrollLine, PayrollLineIn, PayrollProcessIssue, PayrollReconcileResult, StaffMember, StaffMemberIn, Term } from '../api/types';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
@@ -137,7 +138,7 @@ export function Payroll() {
 
   useEffect(() => {
     if (!startResolved) return;
-    const stored = localStorage.getItem(`payroll_skip_${year}_${month}`);
+    const stored = readSchoolItem(`payroll_skip_${year}_${month}`);
     setSkipped(stored ? (JSON.parse(stored) as Record<number, boolean>) : {});
     setPayNotices([]);
     setReconcile(null);
@@ -183,7 +184,7 @@ export function Payroll() {
   const toggleSkip = (staffId: number) => {
     setSkipped((s) => {
       const updated = { ...s, [staffId]: !s[staffId] };
-      localStorage.setItem(`payroll_skip_${year}_${month}`, JSON.stringify(updated));
+      localStorage.setItem(schoolKey(`payroll_skip_${year}_${month}`), JSON.stringify(updated));
       return updated;
     });
     setError(null);
@@ -233,13 +234,14 @@ export function Payroll() {
       if (!confirmed) return;
       setError(null);
       const saved = await addOtherDeduction(year, month, staffId, amount);
+      if (!stillShowing()) return; // saved, but its row belongs to the month left behind
       // the row's typed override would otherwise keep the old value and be what Process sends
       setOverrides((o) => (o[staffId] ? { ...o, [staffId]: { ...o[staffId], other: saved.other_deductions } } : o));
       setSuccess(`${formatCurrency(amount)} was added to ${name}'s other deductions.`);
       await Promise.all([load(true), refreshReconcile()]);
     } catch (e) {
       const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
-      setError(typeof detail === 'string' ? detail : `Could not add the deduction for ${name}.`);
+      if (stillShowing()) setError(typeof detail === 'string' ? detail : `Could not add the deduction for ${name}.`);
     } finally {
       deducting.current = false;
     }
@@ -300,10 +302,12 @@ export function Payroll() {
         other_deductions: getOther(l),
       }));
       const entries = await processPayroll(year, month, payload, processIdempotencyKey, scheduleLinesFor(reconcile));
+      if (!stillShowing()) return;
       buildPayNotices(entries);
       setSuccess(`${MONTHS[month - 1]} ${year} payroll processed and matched to the schedule and bank payments.`);
       load(true); // preserve overrides and skipped state
     } catch (err: unknown) {
+      if (!stillShowing()) return;
       const axiosErr = err as { response?: { status?: number; data?: { detail?: { message?: string; issues?: PayrollProcessIssue[] } } } };
       const detail = axiosErr?.response?.data?.detail;
       if (axiosErr?.response?.status === 422 && detail?.issues) {
@@ -322,12 +326,13 @@ export function Payroll() {
     setShowResetConfirm(false);
     try {
       await resetPayroll(year, month);
+      removeSchoolItem(`payroll_skip_${year}_${month}`);
+      if (!stillShowing()) return; // the page has moved to another month
       setSuccess(`${MONTHS[month - 1]} ${year} payroll is now editable.`);
-      localStorage.removeItem(`payroll_skip_${year}_${month}`);
       setSkipped({});
       load(true); // preserve overrides but reset skipped state
     } catch {
-      setError('Failed to reset payroll');
+      if (stillShowing()) setError('Failed to reset payroll');
     } finally {
       setResetting(false);
     }

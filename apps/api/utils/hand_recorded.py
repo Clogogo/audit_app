@@ -7,6 +7,7 @@ from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from models import BankTransaction, Enrollment, FamilyMember, RejectedMatch, StudentPayment, Transaction
+from utils.transaction_splits import effective_transaction_filter
 from utils.student_codes import resolve_code
 
 # Days a bank value date may sit either side of the date staff typed in.
@@ -23,7 +24,21 @@ def _same_money(query, amount: float, on):
 
 def bank_confirmed_ids(db: Session):
     """Ids of transactions that a bank statement line is matched to."""
-    return db.query(BankTransaction.matched_transaction_id).filter(BankTransaction.matched_transaction_id.isnot(None))
+    direct = db.query(BankTransaction.matched_transaction_id.label("transaction_id")).filter(
+        BankTransaction.matched_transaction_id.isnot(None)
+    )
+    split_children = db.query(Transaction.id.label("transaction_id")).join(
+        BankTransaction, BankTransaction.matched_transaction_id == Transaction.split_parent_id
+    ).filter(Transaction.split_parent_id.isnot(None))
+    return direct.union(split_children)
+
+
+def is_bank_confirmed(db: Session, transaction_id: int) -> bool:
+    tx = db.get(Transaction, transaction_id)
+    if not tx:
+        return False
+    parent_id = tx.split_parent_id or tx.id
+    return db.query(BankTransaction.id).filter(BankTransaction.matched_transaction_id == parent_id).first() is not None
 
 
 def _payers(db: Session, student_id: int, family: bool) -> set[int]:
@@ -39,10 +54,10 @@ def _payers(db: Session, student_id: int, family: bool) -> set[int]:
 def flag_if_hand_recorded(db: Session, tx: Transaction) -> bool:
     """If bank transaction `tx` looks like money already recorded by hand, puts
     the pair in the Duplicates queue for a person to decide. Does not commit."""
-    if tx.type != "income" or tx.duplicate_reviewed or tx.duplicate_of_id:
+    if tx.type != "income" or tx.split_lines or tx.duplicate_reviewed or tx.duplicate_of_id:
         return False
     query = _same_money(
-        db.query(Transaction).join(StudentPayment, StudentPayment.transaction_id == Transaction.id),
+        db.query(Transaction).filter(effective_transaction_filter()).join(StudentPayment, StudentPayment.transaction_id == Transaction.id),
         tx.amount, tx.date,
     ).filter(
         StudentPayment.match_method == "manual", Transaction.id != tx.id,
@@ -95,7 +110,7 @@ def unassigned_bank_payments(db: Session, enrollment: Enrollment, amount: float,
     that could be what is about to be typed in."""
     linked = db.query(StudentPayment.transaction_id)
     # undone matches stay in: the undo may have been the mistake, and Auto-Match won't redo it
-    candidates = _same_money(db.query(Transaction), amount, on).filter(
+    candidates = _same_money(db.query(Transaction).filter(effective_transaction_filter()), amount, on).filter(
         Transaction.id.notin_(linked),
         or_(Transaction.bank.isnot(None), Transaction.id.in_(bank_confirmed_ids(db))),
         or_(Transaction.duplicate_of_id.is_(None), Transaction.duplicate_reviewed.is_(True)),
@@ -114,7 +129,7 @@ def already_banked(db: Session, enrollment: Enrollment, amount: float, on,
         .join(Enrollment, Enrollment.id == RejectedMatch.enrollment_id)
         .filter(Enrollment.student_id.in_(_payers(db, enrollment.student_id, True)))
     )
-    candidates = _same_money(db.query(Transaction), amount, on).filter(
+    candidates = _same_money(db.query(Transaction).filter(effective_transaction_filter()), amount, on).filter(
         Transaction.id.notin_(linked), Transaction.id.notin_(rejected),
     )
     for tx in candidates:

@@ -5,6 +5,7 @@ Chainable query builders for common database operations
 from datetime import date
 from sqlalchemy.orm import Session, Query
 from models import Transaction
+from utils.transaction_splits import effective_transaction_filter
 
 
 class TransactionQueryBuilder:
@@ -17,7 +18,7 @@ class TransactionQueryBuilder:
         Args:
             db: Database session
         """
-        self.query: Query = db.query(Transaction)
+        self.query: Query = db.query(Transaction).filter(effective_transaction_filter())
 
     def filter_date_range(
         self,

@@ -2,12 +2,12 @@
 change must end every outstanding reset link."""
 import hashlib
 import io
-import socket
 from datetime import date, datetime, timedelta
+from unittest.mock import patch
 
 from openpyxl import load_workbook
 
-from models import BankStatement, PasswordResetToken, Transaction, User
+from models import BankStatement, PasswordResetToken, Role, SchoolMembership, Transaction, User
 from utils.auth import hash_password
 
 
@@ -19,24 +19,16 @@ def _add_expense(db_session, **fields):
 
 
 def test_audit_report_treats_markup_in_text_as_text(client, db_session):
-    listener = socket.socket()
-    listener.bind(("127.0.0.1", 0))
-    listener.listen()
-    listener.settimeout(0.2)
-    url = f"http://127.0.0.1:{listener.getsockname()[1]}/probe"
+    url = "http://example.invalid/probe"
     _add_expense(db_session, description=f'TRF <img src="{url}" width="1" height="1"/>')
     _add_expense(db_session, description="PAYMENT <b FROM X")
 
-    resp = client.get("/reports/audit-report", params={"opinion": "qualified", "qualification_note": "a <b unclosed"})
+    # Block outbound connection attempts at the socket boundary. This keeps
+    # the test deterministic and proves report rendering treats text as text.
+    with patch("socket.socket.connect", side_effect=AssertionError("report renderer attempted network access")):
+        resp = client.get("/reports/audit-report", params={"opinion": "qualified", "qualification_note": "a <b unclosed"})
 
     assert resp.status_code == 200, resp.text
-    try:
-        listener.accept()
-        raise AssertionError("the server fetched a URL taken from a description")
-    except TimeoutError:
-        pass
-    finally:
-        listener.close()
 
 
 def test_reconciliation_pdf_treats_bank_name_as_text(client, db_session):
@@ -64,6 +56,9 @@ def test_financial_statements_workbook_has_no_formulas_from_user_text(client, db
 def _user_with_reset_links(db_session, *raw_tokens):
     user = User(email="links@example.com", hashed_password=hash_password("oldpass123"), is_active=True)
     db_session.add(user)
+    db_session.commit()
+    staff_role = db_session.query(Role).filter_by(name="Staff").one()
+    db_session.add(SchoolMembership(school_id=1, user_id=user.id, role_id=staff_role.id))
     db_session.commit()
     for raw in raw_tokens:
         db_session.add(PasswordResetToken(

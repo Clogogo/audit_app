@@ -10,10 +10,14 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import Permission, Role, User
+from models import Permission, Role, SchoolMembership, User
 from schemas import PermissionOut, RoleIn, RoleOut
 from utils.audit import AuditLogger
 from utils.auth import require_permission
+
+
+def _active_school_id(db: Session) -> int:
+    return db.info.get("school_id") or 1
 
 router = APIRouter(prefix="/roles", tags=["roles"], dependencies=[Depends(require_permission("user_management"))])
 
@@ -46,12 +50,14 @@ def _would_strand_user_management(db: Session, role: Role, new_permission_keys: 
         return False
 
     other_holder_exists = (
-        db.query(User)
-        .join(Role, User.role_id == Role.id)
+        db.query(SchoolMembership)
+        .join(User, SchoolMembership.user_id == User.id)
+        .join(Role, SchoolMembership.role_id == Role.id)
         .join(Role.permissions)
         .filter(
             Permission.key == "user_management",
             Role.id != role.id,
+            SchoolMembership.is_active.is_(True),
             User.is_active == True,
         )
         .first()
@@ -80,7 +86,7 @@ def create_role(body: RoleIn, db: Session = Depends(get_db)):
 
 @router.put("/{role_id}", response_model=RoleOut)
 def update_role(role_id: int, body: RoleIn, db: Session = Depends(get_db)):
-    role = db.get(Role, role_id)
+    role = db.query(Role).filter(Role.id == role_id, Role.school_id == _active_school_id(db)).first()
     if not role:
         raise HTTPException(404, "Role not found")
 
@@ -105,13 +111,15 @@ def update_role(role_id: int, body: RoleIn, db: Session = Depends(get_db)):
 
 @router.delete("/{role_id}", status_code=204)
 def delete_role(role_id: int, db: Session = Depends(get_db)):
-    role = db.get(Role, role_id)
+    role = db.query(Role).filter(Role.id == role_id, Role.school_id == _active_school_id(db)).first()
     if not role:
         raise HTTPException(404, "Role not found")
     if role.is_system:
         raise HTTPException(400, "This role is required by the system and cannot be deleted")
 
-    assigned_count = db.query(func.count(User.id)).filter(User.role_id == role_id).scalar()
+    assigned_count = db.query(func.count(SchoolMembership.id)).filter(
+        SchoolMembership.school_id == _active_school_id(db), SchoolMembership.role_id == role_id,
+    ).scalar()
     if assigned_count:
         raise HTTPException(400, f"Cannot delete a role assigned to {assigned_count} user(s) — reassign them first")
 

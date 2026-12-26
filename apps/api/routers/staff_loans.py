@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import Staff, StaffLoan, StaffLoanPayment, Transaction
+from utils.transaction_splits import effective_transaction_filter
 
 router = APIRouter(prefix="/staff-loans", tags=["staff-loans"], dependencies=[Depends(require_permission("staff"))])
 
@@ -212,6 +213,7 @@ def match_transactions(
     txs = (
         db.query(Transaction)
         .filter(
+            effective_transaction_filter(),
             Transaction.type == "expense",
             Transaction.date >= month_start,
             Transaction.date <= month_end,

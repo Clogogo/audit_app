@@ -26,10 +26,13 @@ import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import patch
 
-from database import Base, SessionLocal, engine, initialize_database, _seed_bonus_types, _seed_classes, _seed_payment_types
+from database import (
+    Base, SessionLocal, engine, initialize_database, _seed_bonus_types,
+    _seed_classes, _seed_payment_types, _seed_roles_and_permissions,
+)
 from main import app
-from models import Permission, Role, User
-from utils.auth import get_current_user, hash_password, pwd_context
+from models import Permission, Role, School, User
+from utils.auth import get_authenticated_user, get_current_user, hash_password, pwd_context
 from utils.rate_limit import limiter
 
 # Real bcrypt takes ~200 ms a hash and most tests make one, which was nearly all of the run time.
@@ -59,13 +62,13 @@ def _reset_rate_limiter():
 
 @pytest.fixture(autouse=True)
 def _mock_email_sending():
-    """No test should make a real Maileroo API call — patch all three
+    """No test should make a real Maileroo API call — patch all
     send_* functions at their point of use (routers.auth) by default.
     Tests that want to assert on send behavior re-patch locally, which
     just shadows this one for that `with` block."""
     with (
         patch("routers.auth.send_password_reset_email"),
-        patch("routers.auth.send_welcome_email"),
+        patch("routers.auth.send_email_verification_email"),
         patch("routers.auth.send_password_changed_email"),
     ):
         yield
@@ -73,7 +76,23 @@ def _mock_email_sending():
 
 @pytest.fixture(scope="session", autouse=True)
 def _setup_database():
+    # This is the dedicated throwaway test database, so rebuild it once per
+    # pytest session. Reusing an old file can preserve rejected/inactive
+    # schools and make otherwise independent test runs order dependent.
+    Base.metadata.drop_all(bind=engine)
     initialize_database()
+    # Keep the canonical first tenant usable even when a previous interrupted
+    # test run left registration state behind in the persistent SQLite file.
+    with SessionLocal() as session:
+        school = session.get(School, 1)
+        if school is not None:
+            from utils.school_names import normalize_school_name
+            school.name = "MLS"
+            school.normalized_name = normalize_school_name("MLS")
+            school.slug = "mls"
+            school.is_active = True
+            school.registration_pending = False
+            session.commit()
     yield
     Base.metadata.drop_all(bind=engine)
     if engine.dialect.name == "sqlite" and TEST_DB_PATH.exists():
@@ -83,16 +102,18 @@ def _setup_database():
 @pytest.fixture(autouse=True)
 def _clean_tables():
     """Truncate every table between tests so they don't see each other's data.
-    bonus_types is reseeded right after — unlike Role/Permission (which
-    tests never actually query, since the `client` fixture fakes the
-    current user's permissions in-memory), teacher_bonuses' _validate()
-    does a real DB lookup against it, so every test needs the six default
-    types present the same way _setup_database's session-scoped seed
-    guaranteed before this table started being wiped per-test."""
+    Restore the tenant's role templates and default bonus, class, and payment
+    types after cleanup so registration and feature tests start from a usable
+    school baseline."""
     yield
     with engine.begin() as connection:
         for table in reversed(Base.metadata.sorted_tables):
+            if table.name == "schools":
+                continue
             connection.execute(table.delete())
+    # Role rows are tenant templates used by registration and role endpoints.
+    # They are removed by the table cleanup just like test-created data.
+    _seed_roles_and_permissions()
     _seed_bonus_types()
     _seed_classes()
     _seed_payment_types()
@@ -157,6 +178,24 @@ def admin_client():
         yield TestClient(app)
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.fixture
+def platform_admin_client():
+    """Authenticate the application-owner-only routes without tenant context."""
+    user = User(
+        id=1,
+        email="owner@example.com",
+        hashed_password=hash_password("test-password-123"),
+        full_name="Application Owner",
+        is_active=True,
+        is_platform_admin=True,
+    )
+    app.dependency_overrides[get_authenticated_user] = lambda: user
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.pop(get_authenticated_user, None)
 
 
 @pytest.fixture

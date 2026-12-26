@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import AdvancePayment, BonusType, PayrollEntry, Staff, StaffLoan, StaffLoanPayment, TeacherBonus, Transaction
+from utils.transaction_splits import effective_transaction_filter
 
 router = APIRouter(prefix="/payroll", tags=["payroll"], dependencies=[Depends(require_permission("staff"))])
 
@@ -519,6 +520,7 @@ def process_payroll(
     month_expenses = (
         db.query(Transaction)
         .filter(
+            effective_transaction_filter(),
             Transaction.type == "expense",
             Transaction.category == "Salary and Wages",
             Transaction.date >= month_start,
@@ -565,6 +567,8 @@ def process_payroll(
             tx = db.get(Transaction, line.transaction_id)
             if not tx or tx.type != "expense" or tx.category != "Salary and Wages":
                 raise HTTPException(400, f"Transaction {line.transaction_id} is not a valid Salary and Wages expense transaction")
+            if tx.split_lines:
+                raise HTTPException(400, f"Transaction {line.transaction_id} is split; link the Salary and Wages split line to payroll")
             if tx.date < month_start or tx.date > month_end:
                 raise HTTPException(400, f"Transaction {line.transaction_id} is outside the payroll period")
             claimed_by_other = (
