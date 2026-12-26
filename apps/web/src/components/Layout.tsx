@@ -71,6 +71,7 @@ const bottomNavItems = [
   { to: '/library', icon: BookMarked, label: 'Library', permission: 'inventory', platformAdminOnly: false },
   { to: '/audit-log', icon: ScrollText, label: 'Audit Log', permission: 'audit_log', platformAdminOnly: false },
   { to: '/school-requests', icon: School, label: 'School Requests', permission: undefined, platformAdminOnly: true },
+  { to: '/school-decisions', icon: History, label: 'Decision History', permission: undefined, platformAdminOnly: true },
   { to: '/system-log', icon: Server, label: 'System Log', permission: undefined, platformAdminOnly: true },
 ];
 

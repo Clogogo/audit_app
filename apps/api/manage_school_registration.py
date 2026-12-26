@@ -31,7 +31,7 @@ def list_pending() -> None:
 def approve(school_id: int) -> None:
     with SessionLocal() as db:
         try:
-            name, email = school_registration.approve(db, school_id)
+            name, email = school_registration.approve(db, school_id, "command line")
         except school_registration.RegistrationError as error:
             raise SystemExit(error.message)
     print(f"Approved {name}; {email} is now its active administrator.")
@@ -40,7 +40,7 @@ def approve(school_id: int) -> None:
 def reject(school_id: int) -> None:
     with SessionLocal() as db:
         try:
-            school_registration.reject(db, school_id)
+            school_registration.reject(db, school_id, "command line")
         except school_registration.RegistrationError as error:
             raise SystemExit(error.message)
     print(f"Rejected pending registration {school_id}; the school name is available again.")

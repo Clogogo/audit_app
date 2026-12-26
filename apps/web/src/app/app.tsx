@@ -55,6 +55,7 @@ const Settings = lazy(() => import('../pages/Settings').then(m => ({ default: m.
 const SchoolCalendar = lazy(() => import('../pages/SchoolCalendar').then(m => ({ default: m.SchoolCalendar })));
 const SystemLog = lazy(() => import('../pages/SystemLog').then(m => ({ default: m.SystemLog })));
 const SchoolRequests = lazy(() => import('../pages/SchoolRequests').then(m => ({ default: m.SchoolRequests })));
+const SchoolDecisions = lazy(() => import('../pages/SchoolDecisions').then(m => ({ default: m.SchoolDecisions })));
 const Library = lazy(() => import('../pages/Library').then(m => ({ default: m.Library })));
 
 function DismissConfirmationsOnNavigate() {
@@ -130,6 +131,7 @@ export function App() {
                         <Route path="/library" element={<PermissionRoute permission="inventory"><Library /></PermissionRoute>} />
                         <Route path="/system-log" element={<PlatformAdminRoute><SystemLog /></PlatformAdminRoute>} />
                         <Route path="/school-requests" element={<PlatformAdminRoute><SchoolRequests /></PlatformAdminRoute>} />
+                        <Route path="/school-decisions" element={<PlatformAdminRoute><SchoolDecisions /></PlatformAdminRoute>} />
                         <Route path="/school-profile" element={<PermissionRoute permission="user_management"><SchoolProfile /></PermissionRoute>} />
                         <Route path="/settings" element={<PermissionRoute permission="user_management"><Settings /></PermissionRoute>} />
                         <Route path="/user-management" element={<PermissionRoute permission="user_management"><UserManagement /></PermissionRoute>} />

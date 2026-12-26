@@ -900,6 +900,18 @@ export interface SchoolRequest {
   email_verified: boolean;
 }
 
+export interface SchoolDecision {
+  id: number;
+  school_name: string;
+  registrant_email: string | null;
+  decision: 'approved' | 'rejected';
+  decided_by: string;
+  decided_at: string;
+}
+
+export const listSchoolDecisions = () =>
+  api.get<SchoolDecision[]>('/platform/school-requests/decisions').then(unwrap);
+
 export const listSchoolRequests = () =>
   api.get<SchoolRequest[]>('/platform/school-requests').then(unwrap);
 
