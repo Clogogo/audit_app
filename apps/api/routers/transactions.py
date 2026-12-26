@@ -5,6 +5,7 @@ from typing import Optional
 from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from utils.terms import accounting_period
 from utils.auth import require_permission
 from utils.errors import get_or_404
 from sqlalchemy.orm import Session, aliased, selectinload
@@ -294,8 +295,9 @@ def _build_term_forecast(term: Term, summary: TransactionSummary, db: Session) -
     forward-looking remaining_payroll figure below.
     """
     today = date.today()
-    total_days = (term.end_date - term.start_date).days + 1
-    elapsed_days = max(0, min((today - term.start_date).days + 1, total_days))
+    start, end = accounting_period(db, term)
+    total_days = (end - start).days + 1
+    elapsed_days = max(0, min((today - start).days + 1, total_days))
     remaining_days = total_days - elapsed_days
 
     active_staff = db.query(Staff).filter(Staff.is_active == True).all()
@@ -304,8 +306,8 @@ def _build_term_forecast(term: Term, summary: TransactionSummary, db: Session) -
 
     remaining_months = 0
     if active_staff_ids:
-        walk_start = max(today, term.start_date)
-        months = list(_iter_year_months(walk_start, term.end_date))
+        walk_start = max(today, start)
+        months = list(_iter_year_months(walk_start, end))
         if months:
             # One query for every candidate month, not one query per month.
             paid_rows = (
@@ -332,8 +334,8 @@ def _build_term_forecast(term: Term, summary: TransactionSummary, db: Session) -
         .where(
             Transaction.type == "expense",
             Transaction.category == "Salary and Wages",
-            Transaction.date >= term.start_date,
-            Transaction.date <= term.end_date,
+            Transaction.date >= start,
+            Transaction.date <= end,
             effective_transaction_filter(),
         )
     ).scalar() or 0.0
@@ -356,8 +358,8 @@ def _build_term_forecast(term: Term, summary: TransactionSummary, db: Session) -
     return {
         "term_id": term.id,
         "term_name": term.name,
-        "start_date": term.start_date.isoformat(),
-        "end_date": term.end_date.isoformat(),
+        "start_date": start.isoformat(),
+        "end_date": end.isoformat(),
         "total_days": total_days,
         "elapsed_days": elapsed_days,
         "remaining_days": remaining_days,
@@ -444,7 +446,7 @@ def get_ai_summary(
     db: Session = Depends(get_db),
 ):
     """AI-generated narrative over the same data as GET /transactions/summary.
-    When term_id is given, the term's own start/end dates are authoritative —
+    When term_id is given, the term's accounting period (see utils/terms.py) is authoritative —
     they override start_date/end_date so the narrative and the payroll
     forecast always describe the same period, regardless of what date_range
     the caller separately passed. Never raises on AI failure — returns
@@ -453,7 +455,7 @@ def get_ai_summary(
     term = None
     if term_id is not None:
         term = get_or_404(db, Term, term_id, "Term")
-        start_date, end_date = term.start_date, term.end_date
+        start_date, end_date = accounting_period(db, term)
 
     summary = get_summary(start_date=start_date, end_date=end_date, bank=bank, vendor=vendor, db=db)
 

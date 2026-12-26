@@ -76,8 +76,8 @@ export function Transactions() {
     if (term) {
       setFilterYear('all');
       setFilterMonth('all');
-      setStartDate(term.start_date);
-      setEndDate(term.end_date);
+      setStartDate(term.period_start);
+      setEndDate(term.period_end);
     }
   };
 
