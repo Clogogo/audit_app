@@ -79,7 +79,7 @@ def test_receipt_is_attached_to_the_matching_payment(client, db_session, slack_a
 
     (row,) = _rows(client)
     assert (row["receipt_number"], row["complete"]) == ("000123", True)
-    assert slack_app == ["✅ Receipt 000123 saved. Payment complete."]
+    assert slack_app == ["✅ Receipt 000123 saved for Ada Obi, ₦25,000 on 10 Sep 2026. Payment complete."]
 
 
 def test_receipt_waits_when_the_money_is_not_on_a_statement(client, db_session, slack_app):
@@ -178,7 +178,7 @@ def test_only_the_code_and_receipt_number_are_needed(client, db_session, slack_a
     _post(client, f"{_code(client, db_session)}, {rest}")
 
     assert _rows(client)[0]["receipt_number"] == "000123"
-    assert slack_app == ["✅ Receipt 000123 saved. Payment complete."]
+    assert slack_app == ["✅ Receipt 000123 saved for Ada Obi, ₦25,000 on 10 Sep 2026. Payment complete."]
 
 
 def test_an_amount_is_not_taken_for_a_receipt_number(client, db_session, slack_app):
@@ -210,3 +210,13 @@ def _second_payment(client, db_session, amount):
     resp = client.post(f"/students/{row['student_id']}/payments", json={
         "enrollment_id": enrolled["enrollment_id"], "transaction_id": tx.id, "payment_type": "school_fee"})
     assert resp.status_code == 201, resp.text
+
+
+@pytest.mark.parametrize("amount", ["N25000", "NGN25000", "25k", "25000naira"])
+def test_an_amount_written_with_letters_is_not_a_receipt_number(client, db_session, slack_app, amount):
+    _payment(client, db_session)
+
+    _post(client, f"{_code(client, db_session)}, {amount}")
+
+    assert _rows(client)[0]["receipt_number"] is None
+    assert "looks like the amount" in slack_app[0]
